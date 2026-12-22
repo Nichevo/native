@@ -28,7 +28,8 @@ def shot(name):
 def alive(where):
     ok=bool(sh('pidof '+PKG).strip()); print('ALIVE' if ok else 'DEAD',where)
     if not ok: fails.append('crash '+where); print(subprocess.run('adb logcat -d -b crash | tail -60',shell=True,capture_output=True,text=True).stdout)
-def route(r,wait=6):
+def route(r,wait=9):
+    sh(f'am force-stop {PKG}'); time.sleep(1)
     sh(f'am start -n {PKG}/.MainActivity --es {EXTRA} {r!r}'); time.sleep(wait); alive(r)
     print('TEXT',r,texts()[:45]); shot(re.sub(r'\W','_',r))
 EXTRA=sys.argv[1]
@@ -49,7 +50,7 @@ tap('Set on map'); time.sleep(6); shot('picker'); print('TEXT picker',texts())
 tap('Centre on me',scrolls=0); time.sleep(18); shot('picker2'); print('TEXT picker2',texts())
 sh('input swipe 500 1200 700 1000 600'); time.sleep(3); shot('picker3'); print('TEXT picker3',texts())
 tap('Use this spot',scrolls=0); time.sleep(3); alive('picked'); print('LOC',sql('select latitude,longitude,accuracyMeters from finds;')); print('TEXT after',texts()[:30])
-route('edit/1',6)
+route('edit/1',9)
 tap('Move on map',scrolls=2); time.sleep(4); shot('editpicker'); sh('input keyevent 4'); time.sleep(2); print('TEXT back',texts()[:12])
 tap('Re-identify'); time.sleep(20); alive('identify'); print('TEXT identified',texts()); shot('identified')
 tap('I know what it is'); 
