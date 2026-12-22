@@ -249,27 +249,15 @@ private fun SpeciesRow(s: RegionSpecies, found: Boolean, pest: Boolean, onClick:
 
 @Composable
 private fun NoPack(container: AppContainer, padding: PaddingValues, placeId: Int, regionName: String) {
-    val scope = rememberCoroutineScope()
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val task by container.packTask.state.collectAsState()
     Column(
         Modifier.padding(padding).fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Download the $regionName pack to see every bird, plant, bug and lizard recorded there, and tick them off as you find them.")
         Text("It takes about a minute and works offline afterwards.", style = MaterialTheme.typography.bodySmall)
-        progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(enabled = progress == null, onClick = {
-            scope.launch {
-                progress = 0f; error = null
-                runCatching {
-                    container.regions.download(placeId, regionName) { done, total ->
-                        progress = if (total > 0) done.toFloat() / total else 0f
-                    }
-                }.onFailure { error = "Download failed: ${it.message}" }
-                progress = null
-            }
-        }) { Text("Download $regionName pack") }
+        if (task.running) LinearProgressIndicator(progress = { task.progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+        task.message?.let { Text(it, color = if (task.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
+        Button(enabled = !task.running, onClick = { container.downloadPack(placeId, regionName) }) { Text("Download $regionName pack") }
     }
 }

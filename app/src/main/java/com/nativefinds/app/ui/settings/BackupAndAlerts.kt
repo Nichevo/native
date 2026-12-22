@@ -40,6 +40,8 @@ import com.nativefinds.app.alerts.SightingAlerts
 import com.nativefinds.app.backup.BackupManager
 import com.nativefinds.app.backup.Dropbox
 import com.nativefinds.app.ui.common.formatDate
+import com.nativefinds.app.util.catching
+import com.nativefinds.app.util.open
 import kotlinx.coroutines.launch
 
 /** Dropbox backup: sign in with the user's own Dropbox app, back up now or daily, restore on a new phone. */
@@ -53,10 +55,10 @@ fun DropboxSection(container: AppContainer) {
     var code by remember { mutableStateOf("") }
     var waitingForCode by remember { mutableStateOf(container.state.dropboxVerifier != null && !s.dropboxConnected) }
     var busy by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf<Float?>(null) }
+    val task by container.dropboxTask.state.collectAsState()
     var message by remember { mutableStateOf<String?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
-    var lastBackup by remember { mutableStateOf(container.state.lastBackupAt) }
+    val lastBackup = remember(task) { container.state.lastBackupAt }
 
     Text("Dropbox backup", style = MaterialTheme.typography.titleSmall)
     if (!s.dropboxConnected) {
@@ -78,7 +80,7 @@ fun DropboxSection(container: AppContainer) {
             container.state.dropboxVerifier = verifier
             scope.launch { container.settings.update { it.copy(dropboxAppKey = appKey) } }
             waitingForCode = true
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Dropbox.authorizeUrl(appKey, verifier)))
+            ctx.open(Intent(Intent.ACTION_VIEW, Dropbox.authorizeUrl(appKey, verifier)))
         }) { Text("Sign in to Dropbox") }
         if (waitingForCode) {
             Text(
@@ -95,7 +97,7 @@ fun DropboxSection(container: AppContainer) {
             Button(enabled = code.isNotBlank() && busy == null, onClick = {
                 scope.launch {
                     busy = "Signing in…"; message = null
-                    runCatching {
+                    catching {
                         val verifier = container.state.dropboxVerifier ?: error("Tap Sign in to Dropbox again")
                         Dropbox.finishSignIn(appKey, code, verifier)
                     }.onSuccess { token ->
@@ -125,22 +127,17 @@ fun DropboxSection(container: AppContainer) {
                 BackupManager.schedule(ctx, on)
             })
         }
-        progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+        TaskStatus(task)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = busy == null, onClick = {
-                scope.launch {
-                    busy = "Backing up…"; message = null; progress = 0f
-                    runCatching {
-                        container.backup.backup { done, total -> progress = if (total > 0) done.toFloat() / total else 1f }
-                    }.onSuccess { r ->
-                        lastBackup = container.state.lastBackupAt
-                        message = "Backed up. ${r.photosUploaded} new photos and sounds uploaded (${r.photosTotal} in total)."
-                    }.onFailure { message = "Backup failed: ${it.message}" }
-                    busy = null; progress = null
+            Button(enabled = !task.running, onClick = {
+                message = null
+                container.dropboxTask.start("Backing up…", "Backup failed") {
+                    val r = container.backup.backup { done, total -> progress(done, total) }
+                    "Backed up. ${r.photosUploaded} new photos and sounds uploaded (${r.photosTotal} in total)."
                 }
             }) { Text("Back up now") }
-            OutlinedButton(enabled = busy == null, onClick = { confirmRestore = true }) { Text("Restore") }
-            TextButton(enabled = busy == null, onClick = {
+            OutlinedButton(enabled = !task.running, onClick = { confirmRestore = true }) { Text("Restore") }
+            TextButton(enabled = !task.running, onClick = {
                 scope.launch { container.settings.update { it.copy(dropboxRefreshToken = "") } }
                 BackupManager.schedule(ctx, false)
             }) { Text("Disconnect") }
@@ -163,11 +160,10 @@ fun DropboxSection(container: AppContainer) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmRestore = false
-                    scope.launch {
-                        busy = "Restoring…"; message = null
-                        runCatching { container.backup.restore { busy = it } }
-                            .onFailure { message = "Restore failed: ${it.message}" }
-                        busy = null
+                    message = null
+                    container.dropboxTask.start("Restoring…", "Restore failed") {
+                        container.backup.restore { say(it) }
+                        "Restored."
                     }
                 }) { Text("Restore") }
             },
@@ -222,7 +218,7 @@ fun AlertsSection(container: AppContainer) {
         OutlinedButton(enabled = !checking && !s.offlineMode, onClick = {
             scope.launch {
                 checking = true; result = null
-                result = runCatching { SightingAlerts(container).check() }.fold(
+                result = catching { SightingAlerts(container).check() }.fold(
                     onSuccess = { list ->
                         if (list.isEmpty()) "Nothing unusual seen nearby in the last 7 days. (Needs your region pack, and a place or a recent location.)"
                         else "Seen in the last 7 days:\n" + list.take(12).joinToString("\n") { "• ${it.name}, %.1f km from %s".format(it.distanceKm, it.near) }

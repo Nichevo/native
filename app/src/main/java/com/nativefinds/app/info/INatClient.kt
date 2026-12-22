@@ -3,6 +3,8 @@ package com.nativefinds.app.info
 import com.nativefinds.app.data.RegionSpecies
 import com.nativefinds.app.data.SpeciesInfo
 import com.nativefinds.app.id.Http
+import com.nativefinds.app.util.catching
+import com.nativefinds.app.util.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -45,14 +47,14 @@ class INatClient {
         SpeciesInfo(
             scientificName = scientificName,
             taxonId = id,
-            commonName = detail.optString("preferred_common_name").ifBlank { null },
-            photoUrl = detail.optJSONObject("default_photo")?.optString("medium_url")?.ifBlank { null },
-            wikipediaUrl = detail.optString("wikipedia_url").ifBlank { null },
-            summary = detail.optString("wikipedia_summary").ifBlank { null }?.let(::stripHtml),
+            commonName = detail.text("preferred_common_name"),
+            photoUrl = detail.optJSONObject("default_photo")?.text("medium_url"),
+            wikipediaUrl = detail.text("wikipedia_url"),
+            summary = detail.text("wikipedia_summary")?.let(::stripHtml),
             establishment = establishmentFor(detail, placeId),
             conservationStatus = conservationFor(detail, placeId),
             placeId = placeId,
-            iconicTaxon = detail.optString("iconic_taxon_name").ifBlank { null },
+            iconicTaxon = detail.text("iconic_taxon_name"),
             fetchedAt = System.currentTimeMillis(),
             family = familyOf(detail),
             maoriName = nameInLocale(detail, "mi"),
@@ -64,8 +66,8 @@ class INatClient {
         for (i in 0 until ancestors.length()) {
             val a = ancestors.optJSONObject(i) ?: continue
             if (a.optString("rank") == "family") {
-                val name = a.optString("name").ifBlank { return null }
-                val common = a.optString("preferred_common_name").ifBlank { null }
+                val name = a.text("name") ?: return null
+                val common = a.text("preferred_common_name")
                 return if (common != null) "$name ($common)" else name
             }
         }
@@ -77,7 +79,7 @@ class INatClient {
         for (i in 0 until names.length()) {
             val n = names.optJSONObject(i) ?: continue
             if (n.optString("locale") == locale && n.optBoolean("is_valid", true)) {
-                n.optString("name").ifBlank { null }?.let { return it }
+                n.text("name")?.let { return it }
             }
         }
         return null
@@ -101,20 +103,19 @@ class INatClient {
                     placeId = placeId,
                     taxonId = t.optLong("id"),
                     scientificName = name,
-                    commonName = t.optString("preferred_common_name").ifBlank { null },
-                    iconicTaxon = t.optString("iconic_taxon_name").ifBlank { null },
-                    photoUrl = t.optJSONObject("default_photo")?.optString("square_url")?.ifBlank { null },
+                    commonName = t.text("preferred_common_name"),
+                    iconicTaxon = t.text("iconic_taxon_name"),
+                    photoUrl = t.optJSONObject("default_photo")?.text("square_url"),
                     observations = r.optInt("count"),
-                    establishment = t.optJSONObject("establishment_means")?.optString("establishment_means")
-                        ?.ifBlank { null }
-                        ?: t.optString("preferred_establishment_means").ifBlank { null },
+                    establishment = t.optJSONObject("establishment_means")?.text("establishment_means")
+                        ?: t.text("preferred_establishment_means"),
                 )
             }
         }
         // Status passes: smaller lists, so they're quick. Endemic wins over native.
         val status = mutableMapOf<Long, String>()
         for (flag in listOf("introduced", "native", "endemic")) {
-            runCatching {
+            catching {
                 speciesCounts(placeId, flag, maxPages, { _, _ -> }) { _, t -> status[t.optLong("id")] = flag }
             }
         }
@@ -181,10 +182,10 @@ class INatClient {
             val t = r.optJSONObject("taxon") ?: return@mapNotNull null
             NearbySpecies(
                 taxonId = t.optLong("id"),
-                scientificName = t.optString("name").ifBlank { return@mapNotNull null },
-                commonName = t.optString("preferred_common_name").ifBlank { null },
-                iconicTaxon = t.optString("iconic_taxon_name").ifBlank { null },
-                photoUrl = t.optJSONObject("default_photo")?.optString("square_url")?.ifBlank { null },
+                scientificName = t.text("name") ?: return@mapNotNull null,
+                commonName = t.text("preferred_common_name"),
+                iconicTaxon = t.text("iconic_taxon_name"),
+                photoUrl = t.optJSONObject("default_photo")?.text("square_url"),
                 count = r.optInt("count"),
             )
         }
@@ -220,8 +221,8 @@ class INatClient {
                 latitude = coords.optDouble(1),
                 longitude = coords.optDouble(0),
                 scientificName = t.optString("name"),
-                commonName = t.optString("preferred_common_name").ifBlank { null },
-                observedOn = o.optString("observed_on").ifBlank { null },
+                commonName = t.text("preferred_common_name"),
+                observedOn = o.text("observed_on"),
             )
         }
     }
@@ -240,13 +241,13 @@ class INatClient {
     private fun establishmentFor(taxon: JSONObject, placeId: Int): String? {
         taxon.optJSONObject("establishment_means")?.let { em ->
             val p = em.optJSONObject("place")?.optInt("id")
-            if (p == null || p == placeId) em.optString("establishment_means").ifBlank { null }?.let { return it }
+            if (p == null || p == placeId) em.text("establishment_means")?.let { return it }
         }
         val listed = taxon.optJSONArray("listed_taxa") ?: return null
         for (i in 0 until listed.length()) {
             val lt = listed.optJSONObject(i) ?: continue
             val p = lt.optJSONObject("place")?.optInt("id") ?: lt.optInt("place_id")
-            if (p == placeId) lt.optString("establishment_means").ifBlank { null }?.let { return it }
+            if (p == placeId) lt.text("establishment_means")?.let { return it }
         }
         return null
     }
@@ -258,11 +259,11 @@ class INatClient {
                 val cs = list.optJSONObject(i) ?: continue
                 val p = cs.optJSONObject("place")?.optInt("id") ?: cs.optInt("place_id")
                 if (p == placeId) {
-                    return cs.optString("status_name").ifBlank { cs.optString("status") }.ifBlank { null }
+                    return cs.text("status_name") ?: cs.text("status")
                 }
             }
         }
-        return taxon.optJSONObject("conservation_status")?.optString("status_name")?.ifBlank { null }
+        return taxon.optJSONObject("conservation_status")?.text("status_name")
     }
 
     private fun stripHtml(s: String): String =

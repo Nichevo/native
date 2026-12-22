@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,10 +47,10 @@ import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.BirdCount
 import com.nativefinds.app.data.BirdCountEntry
 import com.nativefinds.app.ui.common.formatDate
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
+import kotlinx.coroutines.launch
 
 private val MONTHS = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
 
@@ -78,8 +80,6 @@ fun PlaceScreen(
     val finds by container.db.finds().observeAll().collectAsState(initial = emptyList())
     val counts by container.db.counts().observeAll().collectAsState(initial = emptyList())
     val entries by container.db.counts().observeAllEntries().collectAsState(initial = emptyList())
-    val scope = rememberCoroutineScope()
-    var openCount by remember { mutableStateOf<Long?>(null) }
 
     val p = place
     val here = remember(p, finds) { if (p == null) emptyList() else finds.filter { p.contains(it.latitude, it.longitude) } }
@@ -134,44 +134,58 @@ fun PlaceScreen(
                     Spacer(Modifier.size(8.dp))
                     Text("Bird counts", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 }
-                items(myCounts, key = { "c-" + it.id }) { c ->
-                    val es = entriesByCount[c.id].orEmpty().sortedByDescending { it.count }
-                    Card(onClick = { openCount = if (openCount == c.id) null else c.id }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(formatDate(c.startedAt), style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "${c.minutes} min · ${es.size} species · ${es.sumOf { it.count }} birds",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                if (openCount == c.id) {
-                                    IconButton(onClick = { scope.launch { container.db.counts().delete(c) } }) {
-                                        Icon(Icons.Filled.Delete, "Delete this count")
-                                    }
-                                }
-                            }
-                            if (openCount == c.id) {
-                                es.forEach { e ->
-                                    Row {
-                                        Text(e.commonName ?: e.scientificName, Modifier.weight(1f))
-                                        Text(e.count.toString())
-                                    }
-                                }
-                                if (c.notes.isNotBlank()) Text(c.notes, style = MaterialTheme.typography.bodySmall)
-                            } else {
-                                Text(
-                                    es.take(5).joinToString { "${it.commonName ?: it.scientificName} ${it.count}" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.outline,
-                                )
-                            }
-                        }
-                    }
-                }
+                items(myCounts, key = { "c-" + it.id }) { c -> CountCard(container, c, entriesByCount[c.id].orEmpty()) }
             }
         }
+    }
+}
+
+/** One saved bird count: tap to see every species, or delete it. */
+@Composable
+fun CountCard(container: AppContainer, c: BirdCount, entries: List<BirdCountEntry>, showPlace: Boolean = false) {
+    val scope = rememberCoroutineScope()
+    var open by rememberSaveable(c.id) { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val es = entries.sortedByDescending { it.count }
+    Card(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(formatDate(c.startedAt), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        (if (showPlace) (c.placeName ?: "Not at a saved place") + " · " else "") +
+                            "${c.minutes} min · ${es.size} species · ${es.sumOf { it.count }} birds",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (open) IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete this count") }
+            }
+            if (open) {
+                es.forEach { e ->
+                    Row {
+                        Text(e.commonName ?: e.scientificName, Modifier.weight(1f))
+                        Text(e.count.toString())
+                    }
+                }
+                if (c.notes.isNotBlank()) Text(c.notes, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(
+                    es.take(5).joinToString { "${it.commonName ?: it.scientificName} ${it.count}" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this count?") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; scope.launch { container.db.counts().delete(c) } }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
     }
 }
 

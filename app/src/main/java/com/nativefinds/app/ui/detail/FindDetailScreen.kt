@@ -2,16 +2,15 @@ package com.nativefinds.app.ui.detail
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -46,17 +46,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nativefinds.app.AppContainer
+import com.nativefinds.app.audio.isAudioPath
 import com.nativefinds.app.data.Regions
 import com.nativefinds.app.data.SpeciesInfo
 import com.nativefinds.app.id.Category
 import com.nativefinds.app.id.PcQueueWorker
 import com.nativefinds.app.ui.common.PestBanner
 import com.nativefinds.app.ui.common.SoundPlayer
-import com.nativefinds.app.audio.isAudioPath
 import com.nativefinds.app.ui.common.SpeciesInfoCard
 import com.nativefinds.app.ui.common.formatDate
-import kotlinx.coroutines.launch
+import com.nativefinds.app.util.catching
+import com.nativefinds.app.util.open
 import java.io.File
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,7 +82,7 @@ fun FindDetailScreen(
 
     val f = find
     val placeId = f?.regionPlaceId ?: settings?.regionPlaceId ?: Regions.NEW_ZEALAND.placeId
-    val regionName = Regions.nameFor(placeId)
+    val regionName = settings?.forRegion(placeId)?.regionName ?: Regions.nameFor(placeId)
 
     LaunchedEffect(f?.scientificName, settings?.offlineMode) {
         val name = f?.scientificName ?: return@LaunchedEffect
@@ -156,7 +158,7 @@ fun FindDetailScreen(
                     )
                     TextButton(onClick = {
                         val label = Uri.encode(f.commonName ?: f.scientificName ?: "Find")
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${f.latitude},${f.longitude}($label)")))
+                        ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${f.latitude},${f.longitude}($label)")))
                     }) { Text("Open in maps") }
                 }
                 val places by container.db.places().observeAll().collectAsState(initial = emptyList())
@@ -205,7 +207,7 @@ fun FindDetailScreen(
                 com.nativefinds.app.ui.common.IdHistoryView(runs, f.scientificName) { cand ->
                     scope.launch {
                         val s = container.settings.current()
-                        val newInfo = runCatching { container.species.info(cand.scientificName, placeId, s.offlineMode) }.getOrNull()
+                        val newInfo = catching { container.species.info(cand.scientificName, placeId, s.offlineMode) }.getOrNull()
                         val name = newInfo?.commonName ?: cand.commonName ?: cand.scientificName
                         container.db.finds().update(
                             f.copy(

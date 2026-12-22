@@ -7,15 +7,18 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Exports all finds to a CSV (opens in Excel / Google Sheets) and returns a share intent. */
 object CsvExporter {
-    suspend fun shareIntent(context: Context, db: AppDatabase): Intent {
+    suspend fun shareIntent(context: Context, db: AppDatabase): Intent = withContext(Dispatchers.IO) {
         val finds = db.finds().getAll()
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
         val file = File(dir, "native-finds.csv")
         val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US)
         file.bufferedWriter().use { w ->
+            w.append('\uFEFF') // tells Excel it's UTF-8, so macrons like Tūī survive
             w.appendLine("id,date,category,common_name,scientific_name,confidence,identified_by,status,latitude,longitude,accuracy_m,notes,photo_file")
             finds.forEach { f ->
                 w.appendLine(
@@ -29,7 +32,7 @@ object CsvExporter {
             }
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        return Intent.createChooser(
+        Intent.createChooser(
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/csv"
                 putExtra(Intent.EXTRA_STREAM, uri)

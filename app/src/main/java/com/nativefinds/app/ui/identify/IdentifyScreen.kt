@@ -70,30 +70,37 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
     val vm: IdentifyViewModel = viewModel(key = "identify-${editFindId ?: "new"}") { IdentifyViewModel(container, editFindId) }
     val st by vm.state.collectAsStateWithLifecycle()
 
-    val leave = { vm.discard(); onBack() }
+    val leave = { if (!vm.state.value.saving) { vm.discard(); onBack() } }
     BackHandler(onBack = leave)
 
     // Opened straight from the main page's Camera or Gallery button: if you back out without a photo, go back.
+    // The capture's path is saved with the screen: Android can close the app while the camera is open.
+    var capturePath by rememberSaveable { mutableStateOf<String?>(null) }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        vm.onCaptured(ok)
+        vm.onCaptured(ok, capturePath)
         if (!ok && start != null && !vm.state.value.hasPhotos) leave()
     }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         vm.onPicked(uri)
         if (uri == null && start != null && !vm.state.value.hasPhotos) leave()
     }
+    fun shoot() {
+        val (path, uri) = vm.newCapture()
+        capturePath = path
+        takePicture.launch(uri)
+    }
     var launched by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!launched && editFindId == null && !vm.state.value.hasPhotos) {
             launched = true
             when (start) {
-                "camera" -> takePicture.launch(vm.newCaptureUri())
+                "camera" -> shoot()
                 "gallery" -> pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
         }
     }
     val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.any { it } && editFindId == null) vm.locate()
+        if (granted.values.any { it } && editFindId == null) vm.onLocationAllowed()
     }
     LaunchedEffect(Unit) {
         if (!container.location.hasPermission()) {
@@ -119,7 +126,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                     "Take a photo or choose one from your gallery. You'll say what it shows afterwards.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-            } else if (st.photos.size > 1) {
+            } else if (st.photos.size > 1 && !st.needsType && !st.guessing) {
                 Text("Next photo shows:", style = MaterialTheme.typography.titleSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Category.entries.forEach { cat ->
@@ -168,7 +175,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { takePicture.launch(vm.newCaptureUri()) }, enabled = st.photos.size < 5) {
+                Button(onClick = { shoot() }, enabled = st.photos.size < 5) {
                     Icon(Icons.Filled.CameraAlt, null); Text(if (st.hasPhotos) "  Add photo" else "  Take photo")
                 }
                 OutlinedButton(onClick = {
@@ -178,7 +185,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                 }
             }
 
-            if (st.photos.size == 1) {
+            if (st.photos.size == 1 || st.needsType || st.guessing) {
                 Text("What did you photograph?", style = MaterialTheme.typography.titleMedium)
                 when {
                     st.guessing -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -197,6 +204,13 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                 TypeGrid(selected = if (st.needsType || st.guessing) null else st.photos[0].category) { vm.setCategory(it) }
             }
             if (st.hasPhotos) {
+                if (st.fromGallery && editFindId == null) {
+                    Text(
+                        st.createdAt?.let { "Photo taken ${com.nativefinds.app.ui.common.formatDate(it)}. The find gets that date." }
+                            ?: "This photo doesn't say when it was taken, so the find gets today's date.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 LocationLine(st, onRetry = { vm.locate() })
             }
 
@@ -216,7 +230,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                     CandidateRow(
                         cand,
                         st.settings.regionName,
-                        onClick = { vm.select(cand) },
+                        onClick = { vm.pick(cand) },
                         selected = st.selected?.scientificName == cand.scientificName,
                         previousScore = st.previousScores[cand.scientificName.lowercase()],
                         pest = container.pests.lookup(cand.scientificName, st.settings.regionPlaceId),
@@ -247,7 +261,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                             suggestions.forEach { cat ->
                                 OutlinedButton(onClick = {
                                     vm.setNextCategory(cat)
-                                    takePicture.launch(vm.newCaptureUri())
+                                    shoot()
                                 }) {
                                     Icon(Icons.Filled.CameraAlt, null)
                                     Text("  " + if (st.mainCategory.isPlant) cat.label else "Another photo")
@@ -342,10 +356,11 @@ private fun LocationLine(st: IdentifyState, onRetry: () -> Unit) {
             st.locating -> "  Getting location…"
             st.latitude != null && st.longitude != null ->
                 "  %.5f, %.5f".format(st.latitude, st.longitude) + (st.accuracy?.let { " (±${it.toInt()} m)" } ?: "")
+            st.fromGallery -> "  This photo has no location saved in it"
             else -> "  No location"
         }
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        if (!st.locating) TextButton(onClick = onRetry) { Text("Refresh") }
+        if (!st.locating) TextButton(onClick = onRetry) { Text(if (st.latitude == null) "Use where I am now" else "Refresh") }
     }
 }
 

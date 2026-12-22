@@ -43,6 +43,7 @@ fun PlacesSection(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
     var adding by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Place?>(null) }
+    var removing by remember { mutableStateOf<Place?>(null) }
 
     Text("My places", style = MaterialTheme.typography.titleSmall)
     Text(
@@ -58,7 +59,7 @@ fun PlacesSection(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
             }
             TextButton(onClick = { onOpenPlace(p.id) }) { Text("Open") }
             TextButton(onClick = { editing = p }) { Text("Edit") }
-            IconButton(onClick = { scope.launch { container.db.places().delete(p) } }) { Icon(Icons.Filled.Delete, "Remove ${p.name}") }
+            IconButton(onClick = { removing = p }) { Icon(Icons.Filled.Delete, "Remove ${p.name}") }
         }
     }
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -83,6 +84,17 @@ fun PlacesSection(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
             }
             adding = null
         }
+    }
+    removing?.let { p ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${p.name}?") },
+            text = { Text("Your finds and bird counts there are kept.") },
+            confirmButton = {
+                TextButton(onClick = { removing = null; scope.launch { container.db.places().delete(p) } }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
     }
     editing?.let { p ->
         PlaceDialog(title = "Edit place", initialName = p.name, initialRadius = p.radiusMeters, onDismiss = { editing = null }) { name, radius ->

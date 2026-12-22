@@ -1,20 +1,10 @@
 package com.nativefinds.app.ui.common
 
+import android.app.SearchManager
 import android.content.Intent
-import androidx.compose.foundation.background
 import android.media.MediaPlayer
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,14 +14,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,12 +42,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.nativefinds.app.info.Pest
-import com.nativefinds.app.info.PestKind
-import android.app.SearchManager
 import com.nativefinds.app.data.SpeciesInfo
 import com.nativefinds.app.id.Candidate
 import com.nativefinds.app.id.RegionMatch
+import com.nativefinds.app.info.Pest
+import com.nativefinds.app.info.PestKind
+import com.nativefinds.app.util.open
 import java.text.DateFormat
 import java.util.Date
 
@@ -178,11 +179,11 @@ fun SpeciesInfoCard(info: SpeciesInfo?, fallbackName: String, regionName: String
             }
             Row {
                 info?.wikipediaUrl?.let { url ->
-                    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) { Text("Wikipedia") }
+                    TextButton(onClick = { ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }) { Text("Wikipedia") }
                 }
                 info?.taxonId?.let { id ->
                     TextButton(onClick = {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.inaturalist.org/taxa/$id")))
+                        ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.inaturalist.org/taxa/$id")))
                     }) { Text("iNaturalist") }
                 }
             }
@@ -210,9 +211,9 @@ fun PestBanner(pest: Pest, modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Row {
-                    TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:0800809966"))) }) { Text("Call MPI") }
+                    TextButton(onClick = { ctx.open(Intent(Intent.ACTION_DIAL, Uri.parse("tel:0800809966"))) }) { Text("Call MPI") }
                     TextButton(onClick = {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://report.mpi.govt.nz/pest/")))
+                        ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("https://report.mpi.govt.nz/pest/")))
                     }) { Text("Report online") }
                 }
             } else {
@@ -226,13 +227,13 @@ fun PestBanner(pest: Pest, modifier: Modifier = Modifier) {
                     TextButton(onClick = {
                         val i = Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, "$name pest regional council NZ")
                         runCatching { ctx.startActivity(i) }.onFailure {
-                            ctx.startActivity(
+                            ctx.open(
                                 Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=" + Uri.encode("$name pest regional council NZ"))),
                             )
                         }
                     }) { Text("Council advice") }
                     TextButton(onClick = {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.weedbusters.org.nz/")))
+                        ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.weedbusters.org.nz/")))
                     }) { Text("Weedbusters") }
                 }
             }

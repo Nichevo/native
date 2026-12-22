@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nativefinds.app.data.Regions
 import com.nativefinds.app.info.SpeciesDetails
+import com.nativefinds.app.util.open
 import java.text.NumberFormat
 
 /** The long part of a species page: photos, facts, article sections, look-alikes and links. */
@@ -136,13 +137,13 @@ fun SpeciesDetailsView(
             val q = Uri.encode(commonName ?: scientificName)
             if (placeId == Regions.NEW_ZEALAND.placeId && isBird) {
                 TextButton(onClick = {
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=site%3Anzbirdsonline.org.nz+$q")))
+                    ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("https://duckduckgo.com/?q=site%3Anzbirdsonline.org.nz+$q")))
                 }) { Text("NZ Birds Online") }
             }
             if (placeId == Regions.NEW_ZEALAND.placeId && isPlant) {
                 TextButton(onClick = {
                     val slug = scientificName.trim().lowercase().split(Regex("\\s+")).take(2).joinToString("-")
-                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.nzpcn.org.nz/flora/species/$slug/")))
+                    ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.nzpcn.org.nz/flora/species/$slug/")))
                 }) { Text("NZ Plant Conservation Network") }
             }
         }

@@ -22,12 +22,21 @@ class PhotoStore(private val context: Context) {
         return f to FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
     }
 
-    /** GPS embedded in a gallery photo, if the system left it in. */
-    fun readExifLocation(uri: Uri): Pair<Double, Double>? = runCatching {
+    /** When and where a gallery photo was taken. Android's photo picker usually strips the location. */
+    data class Origin(val takenAt: Long?, val location: Pair<Double, Double>?)
+
+    fun readOrigin(uri: Uri): Origin = runCatching {
         context.contentResolver.openInputStream(uri)?.use { input ->
-            ExifInterface(input).latLong?.let { it[0] to it[1] }
+            val exif = ExifInterface(input)
+            Origin(
+                takenAt = ExifDate.parse(
+                    exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL),
+                    exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL),
+                ),
+                location = exif.latLong?.let { it[0] to it[1] },
+            )
         }
-    }.getOrNull()
+    }.getOrNull() ?: Origin(null, null)
 
     /**
      * Copies an image into permanent storage, rotated upright and scaled to at most [maxSide] px.

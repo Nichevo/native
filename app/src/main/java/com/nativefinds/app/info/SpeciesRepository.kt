@@ -2,6 +2,7 @@ package com.nativefinds.app.info
 
 import com.nativefinds.app.data.AppDatabase
 import com.nativefinds.app.data.SpeciesInfo
+import com.nativefinds.app.util.catching
 
 /** Species info with a local cache, so pages work offline once seen. */
 class SpeciesRepository(private val db: AppDatabase, private val inat: INatClient) {
@@ -11,16 +12,29 @@ class SpeciesRepository(private val db: AppDatabase, private val inat: INatClien
         val cached = db.speciesInfo().get(scientificName)
         val fresh = cached != null && cached.placeId == placeId &&
             System.currentTimeMillis() - cached.fetchedAt < maxAgeMs
-        if (offline || fresh) return cached ?: fromRegionPack(scientificName, placeId)
-        return runCatching { inat.lookup(scientificName, placeId) }.getOrNull()
-            ?.also { db.speciesInfo().put(it) }
-            ?: cached
-            ?: fromRegionPack(scientificName, placeId)
+        if (fresh) return cached
+        val fetched = if (offline) null else catching { inat.lookup(scientificName, placeId) }.getOrNull()
+        if (fetched != null) {
+            db.speciesInfo().put(fetched)
+            return fetched
+        }
+        val fromPack = fromRegionPack(scientificName, placeId)
+        // Info saved while in another region is still good, except for what depends on the region.
+        return if (cached != null && cached.placeId != placeId) {
+            cached.copy(
+                placeId = placeId,
+                commonName = fromPack?.commonName ?: cached.commonName,
+                establishment = fromPack?.establishment,
+                conservationStatus = null,
+            )
+        } else {
+            cached ?: fromPack
+        }
     }
 
     /** Fetches fresh info (ignoring the cache), for re-checking older finds. */
     suspend fun refresh(scientificName: String, placeId: Int): SpeciesInfo? =
-        runCatching { inat.lookup(scientificName, placeId) }.getOrNull()?.also { db.speciesInfo().put(it) }
+        catching { inat.lookup(scientificName, placeId) }.getOrNull()?.also { db.speciesInfo().put(it) }
 
     /**
      * Brings every saved find's names, iNaturalist id and native status up to date. Each find keeps

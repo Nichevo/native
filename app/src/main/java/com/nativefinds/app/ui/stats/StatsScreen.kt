@@ -34,6 +34,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.Find
+import com.nativefinds.app.ui.places.CountCard
+import com.nativefinds.app.util.open
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -97,9 +100,13 @@ fun hotspots(finds: List<Find>, cellDeg: Double = 0.01): List<Hotspot> =
 @Composable
 fun StatsScreen(container: AppContainer, onBack: () -> Unit, onOpenSpecies: (String) -> Unit) {
     val finds by container.db.finds().observeAll().collectAsState(initial = emptyList())
+    val counts by container.db.counts().observeAll().collectAsState(initial = emptyList())
+    val countEntries by container.db.counts().observeAllEntries().collectAsState(initial = emptyList())
+    val entriesByCount = remember(countEntries) { countEntries.groupBy { it.countId } }
     val ctx = LocalContext.current
     val life = remember(finds) { lifeList(finds) }
     val years = remember(finds) { finds.map { yearOf(it.createdAt) }.distinct().sortedDescending() }
+    var allCounts by rememberSaveable { mutableStateOf(false) }
     var year by rememberSaveable { mutableStateOf<Int?>(null) }
     val spots = remember(finds) { hotspots(finds).take(10) }
     val dateFmt = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
@@ -116,6 +123,16 @@ fun StatsScreen(container: AppContainer, onBack: () -> Unit, onOpenSpecies: (Str
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (counts.isNotEmpty()) {
+                Text("Bird counts", style = MaterialTheme.typography.titleMedium)
+                (if (allCounts) counts else counts.take(3)).forEach { c ->
+                    key(c.id) { CountCard(container, c, entriesByCount[c.id].orEmpty(), showPlace = true) }
+                }
+                if (counts.size > 3) {
+                    TextButton(onClick = { allCounts = !allCounts }) { Text(if (allCounts) "Show only the latest" else "Show all ${counts.size} counts") }
+                }
+                HorizontalDivider()
+            }
             if (finds.isEmpty()) {
                 Text("No finds yet. Your life list, yearly totals and hotspots will appear here.")
                 return@Column
@@ -201,7 +218,7 @@ fun StatsScreen(container: AppContainer, onBack: () -> Unit, onOpenSpecies: (Str
                                 Text(h.topNames.joinToString(", "), style = MaterialTheme.typography.bodySmall)
                             }
                             TextButton(onClick = {
-                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${h.lat},${h.lng}?z=15")))
+                                ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${h.lat},${h.lng}?z=15")))
                             }) { Text("Open") }
                         }
                     }

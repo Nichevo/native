@@ -1,6 +1,7 @@
 package com.nativefinds.app.id
 
 import com.nativefinds.app.data.PhotoStore
+import com.nativefinds.app.util.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -50,15 +51,15 @@ class PlantNetClient {
         return (0 until results.length()).mapNotNull { i ->
             val r = results.getJSONObject(i)
             val species = r.optJSONObject("species") ?: return@mapNotNull null
-            val name = species.optString("scientificNameWithoutAuthor").ifBlank { return@mapNotNull null }
-            val common = species.optJSONArray("commonNames")?.let { if (it.length() > 0) it.optString(0) else null }
-            val family = species.optJSONObject("family")?.optString("scientificNameWithoutAuthor")
+            val name = species.text("scientificNameWithoutAuthor") ?: return@mapNotNull null
+            val common = species.optJSONArray("commonNames")?.let { if (it.length() > 0 && !it.isNull(0)) it.optString(0) else null }
+            val family = species.optJSONObject("family")?.text("scientificNameWithoutAuthor")
             Candidate(
                 scientificName = name,
                 commonName = common?.takeIf { it.isNotBlank() },
                 score = r.optDouble("score", 0.0).toFloat(),
                 source = IdSource.PLANTNET,
-                family = family?.takeIf { it.isNotBlank() },
+                family = family,
             )
         }
     }

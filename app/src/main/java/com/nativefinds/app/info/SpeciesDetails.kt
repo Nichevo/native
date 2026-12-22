@@ -3,6 +3,8 @@ package com.nativefinds.app.info
 import com.nativefinds.app.data.AppDatabase
 import com.nativefinds.app.data.SpeciesDetailsRow
 import com.nativefinds.app.id.Http
+import com.nativefinds.app.util.catching
+import com.nativefinds.app.util.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -44,15 +46,22 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
         val cached = db.speciesInfo().getDetails(scientificName, placeId)
         val fresh = cached != null && System.currentTimeMillis() - cached.fetchedAt < maxAgeMs
         if (offline || fresh) return cached?.let { decode(it.json) }
-        val built = runCatching { fetch(scientificName, taxonId, placeId) }.getOrNull()
-        if (built != null) {
-            db.speciesInfo().putDetails(SpeciesDetailsRow(scientificName, placeId, encode(built), System.currentTimeMillis()))
-            return built
-        }
-        return cached?.let { decode(it.json) }
+        val saved = cached?.let { decode(it.json) }
+        val built = catching { fetch(scientificName, taxonId, placeId) }.getOrNull()
+        // With no signal nothing comes back: never let that replace, or be kept as, the species page.
+        if (built == null || !built.gotTaxon) return saved ?: built?.details
+        if (!built.gotArticle && saved != null && saved.sections.isNotEmpty()) return saved
+        // Without the article, keep what we have but look again tomorrow rather than in a month.
+        val now = System.currentTimeMillis()
+        val fetchedAt = if (built.gotArticle) now else now - maxAgeMs + 24L * 3600 * 1000
+        db.speciesInfo().putDetails(SpeciesDetailsRow(scientificName, placeId, encode(built.details), fetchedAt))
+        return built.details
     }
 
-    private suspend fun fetch(name: String, knownTaxonId: Long?, placeId: Int): SpeciesDetails = coroutineScope {
+    /** What a fetch brought back, and which of its two sources answered. */
+    private class Built(val details: SpeciesDetails, val gotTaxon: Boolean, val gotArticle: Boolean)
+
+    private suspend fun fetch(name: String, knownTaxonId: Long?, placeId: Int): Built = coroutineScope {
         val taxonId = knownTaxonId ?: withContext(Dispatchers.IO) {
             get(inat.newBuilder().addPathSegment("taxa").addQueryParameter("q", name).addQueryParameter("per_page", "5").build())
                 .optJSONArray("results")?.let { arr ->
@@ -94,8 +103,8 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
                         val t = r.optJSONObject("taxon") ?: return@mapNotNull null
                         SpeciesDetails.Similar(
                             t.optString("name"),
-                            t.optString("preferred_common_name").ifBlank { null },
-                            t.optJSONObject("default_photo")?.optString("square_url")?.ifBlank { null },
+                            t.text("preferred_common_name"),
+                            t.optJSONObject("default_photo")?.text("square_url"),
                             r.optInt("count"),
                         )
                     }
@@ -105,14 +114,15 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
         val t = taxon.await()
         val wikiTitle = t?.optString("wikipedia_url")?.substringAfterLast("/wiki/", "")?.ifBlank { null }
             ?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: name
-        val sections = withContext(Dispatchers.IO) { runCatching { wikipediaSections(wikiTitle) }.getOrDefault(emptyList()) }
+        val article = withContext(Dispatchers.IO) { catching { wikipediaSections(wikiTitle) } }
+        val sections = article.getOrDefault(emptyList())
 
         val photos = t?.optJSONArray("taxon_photos")?.let { arr ->
             (0 until minOf(arr.length(), 10)).mapNotNull { i ->
                 val p = arr.optJSONObject(i)?.optJSONObject("photo") ?: return@mapNotNull null
-                val url = p.optString("medium_url").ifBlank { p.optString("url").replace("square", "medium") }.ifBlank { null }
+                val url = p.text("medium_url") ?: p.text("url")?.replace("square", "medium")
                     ?: return@mapNotNull null
-                SpeciesDetails.Photo(url, p.optString("attribution").ifBlank { null })
+                SpeciesDetails.Photo(url, p.text("attribution"))
             }
         }.orEmpty()
         val taxonomy = t?.optJSONArray("ancestors")?.let { arr ->
@@ -120,11 +130,11 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
                 val a = arr.optJSONObject(i) ?: return@mapNotNull null
                 val rank = a.optString("rank")
                 if (rank !in setOf("kingdom", "phylum", "class", "order", "family", "genus")) return@mapNotNull null
-                SpeciesDetails.Rank(rank, a.optString("name"), a.optString("preferred_common_name").ifBlank { null })
+                SpeciesDetails.Rank(rank, a.optString("name"), a.text("preferred_common_name"))
             }
         }.orEmpty()
 
-        SpeciesDetails(
+        val details = SpeciesDetails(
             sections = sections,
             photos = photos,
             taxonomy = taxonomy,
@@ -133,6 +143,7 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
             similar = similar.await().filterNot { it.scientificName.equals(name, true) },
             wikipediaTitle = if (sections.isEmpty()) null else wikiTitle,
         )
+        Built(details, gotTaxon = t != null, gotArticle = article.isSuccess)
     }
 
     /** The whole Wikipedia article as plain text, split at its "== Heading ==" lines. */
@@ -144,7 +155,7 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
             .addQueryParameter("titles", title).build()
         val pages = get(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val page = pages.keys().asSequence().map { pages.getJSONObject(it) }.firstOrNull() ?: return emptyList()
-        val text = page.optString("extract").ifBlank { return emptyList() }
+        val text = page.text("extract") ?: return emptyList()
 
         val skip = setOf(
             "references", "external links", "see also", "further reading", "notes", "gallery", "bibliography",

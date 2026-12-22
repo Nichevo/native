@@ -20,6 +20,7 @@ class OnDeviceClassifier(private val context: Context) {
         INSECTS("models/insects.tflite"),
     }
 
+    /** Classifiers are loaded once and shared, so this can't depend on how many results one caller wants. */
     private val loaded = mutableMapOf<Model, ImageClassifier>()
     private val lock = Mutex()
 
@@ -36,7 +37,7 @@ class OnDeviceClassifier(private val context: Context) {
             lock.withLock {
                 val classifier = loaded.getOrPut(model) {
                     val options = ImageClassifier.ImageClassifierOptions.builder()
-                        .setMaxResults(max + 3)
+                        .setMaxResults(MAX_RESULTS)
                         .build()
                     ImageClassifier.createFromFileAndOptions(context, model.asset, options)
                 }
@@ -59,6 +60,10 @@ class OnDeviceClassifier(private val context: Context) {
                     }
             }
         }
+
+    private companion object {
+        const val MAX_RESULTS = 15
+    }
 
     private fun isBackground(label: String?): Boolean {
         val l = label?.trim()?.lowercase() ?: return false

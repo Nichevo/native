@@ -48,6 +48,9 @@ import com.nativefinds.app.data.Region
 import com.nativefinds.app.data.Regions
 import com.nativefinds.app.id.OnDeviceClassifier
 import com.nativefinds.app.ui.common.formatDate
+import com.nativefinds.app.util.LongTask
+import com.nativefinds.app.util.catching
+import com.nativefinds.app.util.open
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,9 +64,8 @@ fun SettingsScreen(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
     val ctx = LocalContext.current
     val packs by container.regions.packs.collectAsState(initial = emptyList())
     var status by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var refreshProgress by remember { mutableStateOf<Float?>(null) }
-    var refreshStatus by remember { mutableStateOf<String?>(null) }
+    val packTask by container.packTask.state.collectAsState()
+    val refreshTask by container.refreshTask.state.collectAsState()
 
     fun persist(next: AppSettings) {
         draft = next
@@ -98,23 +100,13 @@ fun SettingsScreen(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
                 if (pack == null) "No pack downloaded for ${draft.regionName}"
                 else "${pack.name} pack: ${pack.speciesCount} species, ${formatDate(pack.downloadedAt)}",
             )
-            progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+            TaskStatus(packTask)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = progress == null && !draft.offlineMode, onClick = {
-                    scope.launch {
-                        progress = 0f
-                        status = "Downloading ${draft.regionName} birds and plants…"
-                        runCatching {
-                            container.regions.download(draft.regionPlaceId, draft.regionName) { done, total ->
-                                progress = if (total > 0) done.toFloat() / total else 0f
-                            }
-                        }.onSuccess { status = "Downloaded $it species" }
-                            .onFailure { status = "Download failed: ${it.message}" }
-                        progress = null
-                    }
+                Button(enabled = !packTask.running && !draft.offlineMode, onClick = {
+                    container.downloadPack(draft.regionPlaceId, draft.regionName)
                 }) { Text(if (pack == null) "Download pack" else "Update pack") }
                 if (pack != null) {
-                    OutlinedButton(onClick = { scope.launch { container.regions.delete(pack.placeId) } }) { Text("Remove") }
+                    OutlinedButton(enabled = !packTask.running, onClick = { scope.launch { container.regions.delete(pack.placeId) } }) { Text("Remove") }
                 }
             }
             if (packs.size > 1 || (packs.size == 1 && packs[0].placeId != draft.regionPlaceId)) {
@@ -141,18 +133,12 @@ fun SettingsScreen(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
                     "Your species choices, photos, dates and places stay as they are. To re-identify one find, open it and tap Review.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            refreshProgress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-            refreshStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            OutlinedButton(enabled = refreshProgress == null && !draft.offlineMode, onClick = {
-                scope.launch {
-                    refreshProgress = 0f; refreshStatus = null
-                    runCatching {
-                        container.species.refreshFinds(draft.regionPlaceId) { done, total ->
-                            refreshProgress = if (total > 0) done.toFloat() / total else 1f
-                        }
-                    }.onSuccess { refreshStatus = if (it == 0) "All finds are up to date." else "Updated $it finds." }
-                        .onFailure { refreshStatus = "Couldn't refresh: ${it.message}" }
-                    refreshProgress = null
+            TaskStatus(refreshTask)
+            OutlinedButton(enabled = !refreshTask.running && !draft.offlineMode, onClick = {
+                val placeId = draft.regionPlaceId
+                container.refreshTask.start("Checking your finds…", "Couldn't refresh") {
+                    val n = container.species.refreshFinds(placeId) { done, total -> progress(done, total) }
+                    if (n == 0) "All finds are up to date." else "Updated $n find${if (n == 1) "" else "s"}."
                 }
             }) { Text("Refresh all finds") }
 
@@ -181,8 +167,13 @@ fun SettingsScreen(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
-            TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://my.plantnet.org/"))) }) {
-                Text("Get a free key at my.plantnet.org")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = draft.plantNetApiKey.trim() != s.plantNetApiKey, onClick = { persist(draft) }) {
+                    Text(if (draft.plantNetApiKey.trim() == s.plantNetApiKey && s.plantNetApiKey.isNotEmpty()) "Key saved" else "Save key")
+                }
+                TextButton(onClick = { ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("https://my.plantnet.org/"))) }) {
+                    Text("Get a free key")
+                }
             }
 
             HorizontalDivider()
@@ -223,7 +214,7 @@ fun SettingsScreen(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
                     persist(draft)
                     status = "Contacting your PC…"
                     scope.launch {
-                        status = runCatching { container.ollama.listModels(draft) }.fold(
+                        status = catching { container.ollama.listModels(draft) }.fold(
                             onSuccess = { models ->
                                 if (models.isEmpty()) "Connected, but no models are installed"
                                 else if (models.any { it == draft.pcAiModel || it.substringBefore(':') == draft.pcAiModel })
@@ -242,10 +233,27 @@ fun SettingsScreen(container: AppContainer, onOpenPlace: (Long) -> Unit = {}) {
             Section("Your data")
             DropboxSection(container)
             OutlinedButton(onClick = {
-                scope.launch { ctx.startActivity(CsvExporter.shareIntent(ctx, container.db)) }
+                scope.launch {
+                    catching { CsvExporter.shareIntent(ctx, container.db) }
+                        .onSuccess { ctx.open(it) }.onFailure { status = "Couldn't export: ${it.message}" }
+                }
             }) { Text("Export finds to CSV") }
             Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
         }
+    }
+}
+
+/** Progress and outcome of a job that keeps going when you leave this screen. */
+@Composable
+internal fun TaskStatus(t: LongTask.State) {
+    if (t.running) {
+        val p = t.progress
+        if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+        else LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    t.message?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall,
+            color = if (t.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
     }
 }
 
