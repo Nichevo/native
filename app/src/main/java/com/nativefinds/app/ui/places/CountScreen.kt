@@ -1,5 +1,6 @@
 package com.nativefinds.app.ui.places
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -27,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,8 +40,10 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -53,6 +58,18 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 private data class Bird(val scientificName: String, val commonName: String?)
+
+private val tallySaver = listSaver<SnapshotStateMap<String, Int>, String>(
+    save = { map -> map.flatMap { (k, n) -> listOf(k, n.toString()) } },
+    restore = { list -> mutableStateMapOf<String, Int>().apply { list.chunked(2).forEach { (k, n) -> put(k, n.toInt()) } } },
+)
+
+private val namesSaver = listSaver<SnapshotStateMap<String, Bird>, String>(
+    save = { map -> map.flatMap { (k, b) -> listOf(k, b.scientificName, b.commonName.orEmpty()) } },
+    restore = { list ->
+        mutableStateMapOf<String, Bird>().apply { list.chunked(3).forEach { (k, sci, common) -> put(k, Bird(sci, common.ifEmpty { null })) } }
+    },
+)
 
 /**
  * A timed bird count. For each species you note the most seen at one time (not a running total),
@@ -77,9 +94,10 @@ fun CountScreen(container: AppContainer, placeId: Long?, onBack: () -> Unit, onS
     var query by rememberSaveable { mutableStateOf("") }
     var notes by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
-    var location by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    val tally = remember { mutableStateMapOf<String, Int>() }
-    val names = remember { mutableStateMapOf<String, Bird>() }
+    var location by rememberSaveable { mutableStateOf<Pair<Double, Double>?>(null) }
+    // Saved with the screen: turning the phone round mustn't wipe an hour's count.
+    val tally = rememberSaveable(saver = tallySaver) { mutableStateMapOf<String, Int>() }
+    val names = rememberSaveable(saver = namesSaver) { mutableStateMapOf<String, Bird>() }
 
     // Keep the screen on while counting.
     val view = LocalView.current
@@ -106,7 +124,7 @@ fun CountScreen(container: AppContainer, placeId: Long?, onBack: () -> Unit, onS
     val q = query.trim().lowercase()
     val shown = if (q.isEmpty()) suggestions else packBirds.filter {
         it.scientificName.lowercase().contains(q) || (it.commonName?.lowercase()?.contains(q) ?: false)
-    }.take(40)
+    }.distinctBy { it.scientificName.lowercase() }.take(40)
     val counted = tally.filterValues { it > 0 }.keys.mapNotNull { names[it] }
     val elapsed = startedAt?.let { ((now - it) / 1000).toInt() } ?: 0
     val total = minutes * 60
@@ -122,11 +140,25 @@ fun CountScreen(container: AppContainer, placeId: Long?, onBack: () -> Unit, onS
         }
     }
 
+    // Backing out of a count by accident would lose it, so check first.
+    var confirmLeave by remember { mutableStateOf(false) }
+    val leave: () -> Unit = { if (startedAt != null && !saving) confirmLeave = true else onBack() }
+    BackHandler(onBack = leave)
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Discard this count?") },
+            text = { Text("It hasn't been saved.") },
+            confirmButton = { TextButton(onClick = { confirmLeave = false; onBack() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Keep going") } },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Bird count") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
         },
     ) { padding ->
@@ -204,7 +236,7 @@ fun CountScreen(container: AppContainer, placeId: Long?, onBack: () -> Unit, onS
                         scope.launch {
                             val start = startedAt ?: System.currentTimeMillis()
                             val mins = if (timeUp) minutes else maxOf(1, (elapsed + 59) / 60)
-                            val id = container.db.counts().insert(
+                            container.db.counts().save(
                                 BirdCount(
                                     placeId = place?.id,
                                     placeName = place?.name,
@@ -214,14 +246,14 @@ fun CountScreen(container: AppContainer, placeId: Long?, onBack: () -> Unit, onS
                                     longitude = location?.second ?: place?.longitude,
                                     notes = notes.trim(),
                                 ),
+                                counted.map { b ->
+                                    BirdCountEntry(countId = 0, scientificName = b.scientificName, commonName = b.commonName, count = tally[b.scientificName.lowercase()] ?: 0)
+                                },
                             )
-                            container.db.counts().insertEntries(counted.map { b ->
-                                BirdCountEntry(countId = id, scientificName = b.scientificName, commonName = b.commonName, count = tally[b.scientificName.lowercase()] ?: 0)
-                            })
                             onSaved()
                         }
                     }) { Text("Save count") }
-                    OutlinedButton(onClick = onBack) { Text("Discard") }
+                    OutlinedButton(onClick = leave) { Text("Discard") }
                 }
             }
         }

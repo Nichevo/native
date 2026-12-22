@@ -5,7 +5,8 @@ they're native, and keeping a record of each find with its photo, GPS location a
 
 ## What it does
 
-- **Photograph** a bird, insect or other bug, lizard, leaf, flower, fruit, bark or whole plant (or pick a photo from the gallery).
+- **Photograph** a bird, insect or other bug, lizard, leaf, flower, fruit, bark or whole plant (or pick a photo from the gallery;
+  the find then gets the date the photo was taken).
 - **Identify** it:
   - Plants: [Pl@ntNet](https://my.plantnet.org) online (free key, 500 IDs a day), or an on-phone
     plant model (~2,100 species) when offline.
@@ -38,7 +39,8 @@ they're native, and keeping a record of each find with its photo, GPS location a
   you've found them, and a map layer of the last 30 days' sightings.
 - **Pest alerts** (New Zealand): pest birds and weeds are flagged, with links to report unwanted organisms
   to MPI or check regional council advice. The list is in `app/src/main/assets/pests/nz.csv`.
-- **Stats**: life list with first-found dates, species per year (and new each year), and hotspots on the map.
+- **Stats**: life list with first-found dates, species per year (and new each year), hotspots on the map, and
+  every bird count you've done.
 - **Bird song**: record a calling bird (up to 30 s) and BirdNET identifies it on the phone, offline too. Results are
   filtered to birds recorded in your region, and the recording is saved with the find.
 
@@ -61,7 +63,7 @@ Requires JDK 17 and the Android SDK.
 
 ```
 ./scripts/fetch-models.sh     # optional: on-device bird and plant models
-./gradlew assembleRelease
+./gradlew testReleaseUnitTest assembleRelease
 ```
 
 ## Credits

@@ -101,4 +101,8 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite-task-vision:0.4.4")
     // Plain interpreter for the BirdNET audio model (the task library only covers images)
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
+
+    testImplementation("junit:junit:4.13.2")
+    // Android's own org.json is only a stub in local tests
+    testImplementation("org.json:json:20240303")
 }

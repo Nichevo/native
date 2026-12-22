@@ -3,6 +3,8 @@ package com.nativefinds.app.id
 import com.nativefinds.app.data.AppSettings
 import com.nativefinds.app.info.RegionPackRepository
 import com.nativefinds.app.info.SpeciesRepository
+import com.nativefinds.app.util.catching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -117,7 +119,7 @@ class Identifier(
             Category.INSECT to OnDeviceClassifier.Model.INSECTS,
         ).filter { onDevice.isAvailable(it.second) }
         val best = tries.map { (cat, model) ->
-            cat to (runCatching { onDevice.classify(path, model, max = 1).firstOrNull()?.score }.getOrNull() ?: 0f)
+            cat to (catching { onDevice.classify(path, model, max = 1).firstOrNull()?.score }.getOrNull() ?: 0f)
         }.maxByOrNull { it.second } ?: return null
         return if (best.second >= 0.25f) best.first else null
     }
@@ -201,7 +203,7 @@ class Identifier(
     private suspend fun enrich(cands: List<Candidate>, settings: AppSettings): List<Candidate> = coroutineScope {
         cands.map { c ->
             async {
-                val info = runCatching { species.info(c.scientificName, settings.regionPlaceId, settings.offlineMode) }.getOrNull()
+                val info = catching { species.info(c.scientificName, settings.regionPlaceId, settings.offlineMode) }.getOrNull()
                     ?: return@async c
                 c.copy(
                     commonName = info.commonName ?: c.commonName,
@@ -224,6 +226,8 @@ class Identifier(
     private suspend fun tryOrNote(messages: MutableList<String>, block: suspend () -> List<Candidate>): List<Candidate> =
         try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IdentificationException) {
             messages += e.message ?: "Identification failed"
             emptyList()

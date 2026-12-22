@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -48,6 +49,10 @@ interface FindDao {
 
     @Update
     suspend fun update(find: Find)
+
+    /** Adds a location that arrived after the find was saved, unless it has one by now. */
+    @Query("UPDATE finds SET latitude = :lat, longitude = :lng, accuracyMeters = :accuracy WHERE id IN (:ids) AND latitude IS NULL")
+    suspend fun fillLocation(ids: List<Long>, lat: Double, lng: Double, accuracy: Float?)
 
     @Delete
     suspend fun delete(find: Find)
@@ -144,6 +149,13 @@ interface BirdCountDao {
     @Insert
     suspend fun insertEntries(entries: List<BirdCountEntry>)
 
+    /** Saves a count and its birds together. */
+    @Transaction
+    suspend fun save(count: BirdCount, entries: List<BirdCountEntry>) {
+        val id = insert(count)
+        insertEntries(entries.map { it.copy(countId = id) })
+    }
+
     @Delete
     suspend fun delete(count: BirdCount)
 }
@@ -152,6 +164,9 @@ interface BirdCountDao {
 interface IdRunDao {
     @Query("SELECT * FROM id_runs WHERE findId = :findId ORDER BY at, id")
     fun observe(findId: Long): Flow<List<IdRun>>
+
+    @Query("SELECT * FROM id_runs WHERE findId = :findId ORDER BY at DESC, id DESC LIMIT 1")
+    suspend fun latest(findId: Long): IdRun?
 
     @Insert
     suspend fun insert(runs: List<IdRun>)

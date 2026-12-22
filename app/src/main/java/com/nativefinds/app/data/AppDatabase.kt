@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Find::class, FindPhoto::class, SpeciesInfo::class, SpeciesDetailsRow::class, RegionPack::class, RegionSpecies::class, Place::class, BirdCount::class, BirdCountEntry::class, IdRun::class],
-    version = 7,
+    version = AppDatabase.VERSION,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -23,10 +23,35 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         const val NAME = "native-finds.db"
 
+        /** Also checked before restoring a backup, so an older app never opens a newer database. */
+        const val VERSION = 8
+
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
+
+        /**
+         * No table changes. Clears the word "null" that earlier versions saved when iNaturalist or the
+         * PC AI had no value, and species pages that were saved empty because there was no signal.
+         */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = mapOf(
+                    "species_info" to listOf(
+                        "commonName", "photoUrl", "wikipediaUrl", "summary", "establishment", "conservationStatus",
+                        "iconicTaxon", "family", "maoriName",
+                    ),
+                    "region_species" to listOf("commonName", "iconicTaxon", "photoUrl", "establishment"),
+                    "finds" to listOf("commonName", "establishment"),
+                )
+                for ((table, names) in columns) for (c in names) db.execSQL("UPDATE $table SET $c = NULL WHERE $c = 'null'")
+                db.execSQL(
+                    "DELETE FROM species_details WHERE json LIKE '%:\"null\"%' OR " +
+                        "(json LIKE '%\"sections\":[]%' AND json LIKE '%\"taxonomy\":[]%')",
+                )
+            }
+        }
 
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {

@@ -53,11 +53,14 @@ import com.nativefinds.app.id.Candidate
 import com.nativefinds.app.id.Category
 import com.nativefinds.app.ui.common.CandidateRow
 import com.nativefinds.app.ui.common.PestBanner
+import com.nativefinds.app.util.catching
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val MAX_SECONDS = 30
 
@@ -77,6 +80,7 @@ data class ListenState(
     val longitude: Double? = null,
     val accuracy: Float? = null,
     val startedAt: Long? = null,
+    val locating: Boolean = false,
     val saving: Boolean = false,
     val settings: AppSettings = AppSettings(),
     val method: String? = null,
@@ -87,6 +91,7 @@ class ListenViewModel(private val c: AppContainer) : ViewModel() {
     val state: StateFlow<ListenState> = _state
     @Volatile private var stopRequested = false
     private var job: Job? = null
+    private var locateJob: Job? = null
 
     init {
         viewModelScope.launch { c.settings.settings.collect { s -> _state.update { it.copy(settings = s) } } }
@@ -98,13 +103,14 @@ class ListenViewModel(private val c: AppContainer) : ViewModel() {
         _state.update {
             ListenState(recording = true, includeElsewhere = it.includeElsewhere, settings = it.settings, startedAt = System.currentTimeMillis())
         }
-        viewModelScope.launch {
-            c.location.current()?.let { loc ->
-                _state.update { it.copy(latitude = loc.latitude, longitude = loc.longitude, accuracy = loc.accuracy) }
-            }
+        locateJob?.cancel()
+        locateJob = viewModelScope.launch {
+            _state.update { it.copy(locating = true) }
+            val loc = c.location.current()
+            _state.update { it.copy(locating = false, latitude = loc?.latitude, longitude = loc?.longitude, accuracy = loc?.accuracy) }
         }
         job = viewModelScope.launch {
-            val pcm = runCatching {
+            val pcm = catching {
                 SoundRecorder.record(BirdSongClassifier.SAMPLE_RATE, MAX_SECONDS, { stopRequested }) { s, l ->
                     _state.update { it.copy(seconds = s, level = l) }
                 }
@@ -133,7 +139,7 @@ class ListenViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _state.update { it.copy(analysing = true, messages = emptyList()) }
             val st = _state.value
-            val result = runCatching { c.identifier.identifySong(SoundRecorder.toFloats(pcm), st.settings, st.includeElsewhere) }
+            val result = catching { c.identifier.identifySong(SoundRecorder.toFloats(pcm), st.settings, st.includeElsewhere) }
             result.onSuccess { r ->
                 _state.update { it.copy(
                     analysing = false, candidates = r.candidates, messages = r.messages, method = r.method,
@@ -169,7 +175,7 @@ class ListenViewModel(private val c: AppContainer) : ViewModel() {
             val ids = mutableListOf<Long>()
             for ((n, sel) in targets.withIndex()) {
                 val file = c.photos.newSoundFile()
-                SoundRecorder.writeWav(pcm, BirdSongClassifier.SAMPLE_RATE, file)
+                withContext(Dispatchers.IO) { SoundRecorder.writeWav(pcm, BirdSongClassifier.SAMPLE_RATE, file) }
                 val info = sel?.let { runCatching { c.species.info(it.scientificName, st.settings.regionPlaceId, st.settings.offlineMode) }.getOrNull() }
                 val shared = if (chosen.size > 1) "One of ${chosen.size} birds in the same recording: ${others.joinToString()}." else null
                 val find = Find(
@@ -203,6 +209,7 @@ class ListenViewModel(private val c: AppContainer) : ViewModel() {
                 })
                 ids += id
             }
+            if (st.locating && st.latitude == null) c.fillLocationLater(ids)
             _state.value = ListenState(settings = st.settings, includeElsewhere = st.includeElsewhere)
             onSaved(ids)
         }
@@ -225,7 +232,6 @@ fun ListenScreen(container: AppContainer, onBack: () -> Unit, onSaved: (List<Lon
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) vm.start()
     }
-    DisposableEffect(Unit) { onDispose { vm.stop() } }
     val available = remember { container.birdSong.isAvailable() }
     // Opened from the main page's Listen button: start recording straight away.
     var autoStarted by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }

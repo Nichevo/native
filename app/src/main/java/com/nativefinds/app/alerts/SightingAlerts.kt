@@ -23,6 +23,7 @@ import com.nativefinds.app.AppContainer
 import com.nativefinds.app.NativeFindsApp
 import com.nativefinds.app.R
 import com.nativefinds.app.data.RegionSpecies
+import com.nativefinds.app.util.catching
 import java.util.concurrent.TimeUnit
 
 /** One unusual species seen near one of your spots. */
@@ -51,8 +52,11 @@ class SightingAlerts(private val c: AppContainer) {
             }
         }
         val best = mutableMapOf<String, RareSighting>()
+        var failure: Throwable? = null
+        var answered = centres.isEmpty()
         for ((label, lat, lng) in centres) {
-            val sightings = runCatching { c.inat.recentSightings(lat, lng, s.alertRadiusKm, days, placeId) }.getOrNull() ?: continue
+            val sightings = catching { c.inat.recentSightings(lat, lng, s.alertRadiusKm, days, placeId) }
+                .onSuccess { answered = true }.onFailure { failure = it }.getOrNull() ?: continue
             for (o in sightings) {
                 val key = speciesKey(o.scientificName)
                 if (!key.contains(' ') || key in found || key in everyday) continue
@@ -72,6 +76,8 @@ class SightingAlerts(private val c: AppContainer) {
                 }
             }
         }
+        // "Couldn't ask" isn't the same as "nothing seen".
+        if (!answered) failure?.let { throw it }
         return best.values.sortedBy { it.distanceKm }
     }
 
@@ -144,8 +150,10 @@ class SightingAlertWorker(context: Context, params: WorkerParameters) : Coroutin
         val c = (applicationContext as NativeFindsApp).container
         val s = c.settings.current()
         if (!s.alertsEnabled || s.offlineMode) return Result.success()
+        // Without permission nothing would show, so don't use up each species' once-a-month mention.
+        if (!AlertNotifier.canNotify(applicationContext)) return Result.success()
         val now = System.currentTimeMillis()
-        val fresh = runCatching { SightingAlerts(c).check() }.getOrElse { return Result.retry() }
+        val fresh = catching { SightingAlerts(c).check() }.getOrElse { return Result.retry() }
             .filter { now - c.state.alertedAt(it.scientificName) > 30L * 86_400_000L }
         if (fresh.isNotEmpty()) {
             AlertNotifier.notify(applicationContext, fresh)

@@ -3,19 +3,29 @@ package com.nativefinds.app.ui.map
 import android.graphics.Color as AColor
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -25,48 +35,39 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.SmallFloatingActionButton
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import android.view.ViewGroup
-import android.view.ViewOutlineProvider
-import android.widget.FrameLayout
-import kotlinx.coroutines.launch
-import org.osmdroid.tileprovider.tilesource.ITileSource
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.overlay.CopyrightOverlay
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.Find
 import com.nativefinds.app.info.Sighting
 import com.nativefinds.app.ui.stats.Hotspot
 import com.nativefinds.app.ui.stats.hotspots
 import com.nativefinds.app.ui.stats.yearOf
+import com.nativefinds.app.util.catching
+import java.util.Calendar
+import kotlinx.coroutines.launch
+import org.osmdroid.tileprovider.tilesource.ITileSource
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
-import java.util.Calendar
 
 /** Map backgrounds. Standard is OpenStreetMap; Topo shows contours and tracks; Satellite is aerial imagery. */
 enum class MapStyle(val label: String, val source: ITileSource) {
@@ -176,15 +177,19 @@ fun MapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
         map.invalidate()
     }
 
+    // Offline mode promises no internet calls, and that includes map tiles.
+    LaunchedEffect(settings?.offlineMode) { map.setUseDataConnection(settings?.offlineMode == false) }
+
     LaunchedEffect(showSightings) {
+        loadingSightings = false
         if (!showSightings) { sightings = emptyList(); sightingsMsg = null; return@LaunchedEffect }
-        val s = settings
-        if (s?.offlineMode == true) { sightingsMsg = "Sightings need the internet (offline mode is on)."; return@LaunchedEffect }
+        val s = container.settings.current()
+        if (s.offlineMode == true) { sightingsMsg = "Sightings need the internet (offline mode is on)."; return@LaunchedEffect }
         loadingSightings = true
         val loc = container.location.current()
         val centre = loc?.let { GeoPoint(it.latitude, it.longitude) } ?: map.mapCenter.let { GeoPoint(it.latitude, it.longitude) }
-        runCatching {
-            container.inat.recentSightings(centre.latitude, centre.longitude, 10, 30, s?.regionPlaceId ?: 6803)
+        catching {
+            container.inat.recentSightings(centre.latitude, centre.longitude, 10, 30, s.regionPlaceId)
         }.onSuccess {
             sightings = it
             sightingsMsg = "${it.size} sightings by others within 10 km in the last 30 days (orange)."

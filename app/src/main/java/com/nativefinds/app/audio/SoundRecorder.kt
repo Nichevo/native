@@ -43,7 +43,8 @@ object SoundRecorder {
             rec.startRecording()
             while (pos < total && !shouldStop() && coroutineContext.isActive) {
                 val n = rec.read(chunk, 0, minOf(chunk.size, total - pos))
-                if (n <= 0) continue
+                if (n < 0) error("the microphone stopped (code $n)")
+                if (n == 0) continue
                 System.arraycopy(chunk, 0, data, pos, n)
                 pos += n
                 var peak = 0

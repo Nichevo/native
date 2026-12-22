@@ -2,6 +2,7 @@ package com.nativefinds.app.ui.listen
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,12 +30,15 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,13 +57,17 @@ import com.nativefinds.app.data.FindPhoto
 import com.nativefinds.app.id.Category
 import com.nativefinds.app.id.IdSource
 import com.nativefinds.app.id.RegionMatch
+import com.nativefinds.app.util.catching
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.withContext
 
 private const val BLOCK_SECONDS = 30
 
@@ -127,6 +136,8 @@ class ChorusViewModel(private val c: AppContainer) : ViewModel() {
                     if (pcm.size >= BirdSongClassifier.SAMPLE_RATE * 3) blocks.send(offset to pcm)
                     done += secs
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.update { it.copy(message = "Recording stopped: ${e.message}") }
             } finally {
@@ -138,7 +149,8 @@ class ChorusViewModel(private val c: AppContainer) : ViewModel() {
             var n = 0
             for ((offset, pcm) in blocks) {
                 _state.update { it.copy(analysing = it.analysing + 1) }
-                runCatching { analyse(offset, pcm, n++) }
+                catching { analyse(offset, pcm, n++) }
+                    .onFailure { e -> _state.update { it.copy(message = "Couldn't identify one clip: ${e.message}") } }
                 _state.update { it.copy(analysing = it.analysing - 1) }
             }
         }
@@ -154,10 +166,8 @@ class ChorusViewModel(private val c: AppContainer) : ViewModel() {
             .filter { it.regionMatch != RegionMatch.NOT_RECORDED }
         if (cands.isEmpty()) return
         val hits = matches.associateBy { it.scientificName.lowercase() }
-        var clip: File? = null
-        fun clipFile(): File = clip ?: File(dir, "clip-$index.wav").also {
-            SoundRecorder.writeWav(pcm, BirdSongClassifier.SAMPLE_RATE, it); clip = it
-        }
+        val clip = File(dir, "clip-$index.wav")
+        withContext(Dispatchers.IO) { SoundRecorder.writeWav(pcm, BirdSongClassifier.SAMPLE_RATE, clip) }
         _state.update { st ->
             val map = st.heard.associateBy { it.key }.toMutableMap()
             for (cand in cands) {
@@ -166,20 +176,20 @@ class ChorusViewModel(private val c: AppContainer) : ViewModel() {
                 val firstWindowAt = offset
                 val prev = map[key]
                 map[key] = if (prev == null) {
-                    Heard(key, cand.scientificName, cand.commonName, cand.score, windows, firstWindowAt, clipFile(), cand.establishment)
+                    Heard(key, cand.scientificName, cand.commonName, cand.score, windows, firstWindowAt, clip, cand.establishment)
                 } else {
                     val better = cand.score > prev.bestScore
                     prev.copy(
                         bestScore = maxOf(prev.bestScore, cand.score),
                         clips = prev.clips + windows,
-                        clip = if (better) clipFile() else prev.clip,
+                        clip = if (better) clip else prev.clip,
                         commonName = prev.commonName ?: cand.commonName,
                     )
                 }
             }
             val heard = map.values.sortedByDescending { it.bestScore }
-            // Tick the confident ones by default.
-            val newKeys = heard.filter { h -> st.heard.none { it.key == h.key } && h.bestScore >= 0.6f }.map { it.key }
+            // Tick each bird when it first becomes confident, which may be clips after it was first heard.
+            val newKeys = heard.filter { h -> h.bestScore >= 0.6f && st.heard.none { it.key == h.key && it.bestScore >= 0.6f } }.map { it.key }
             st.copy(heard = heard, selected = st.selected + newKeys)
         }
     }
@@ -198,7 +208,7 @@ class ChorusViewModel(private val c: AppContainer) : ViewModel() {
             val s = c.settings.current()
             for (h in chosen) {
                 val file = c.photos.newSoundFile()
-                h.clip.copyTo(file, overwrite = true)
+                withContext(Dispatchers.IO) { h.clip.copyTo(file, overwrite = true) }
                 val info = runCatching { c.species.info(h.scientificName, s.regionPlaceId, s.offlineMode) }.getOrNull()
                 val id = c.db.finds().insert(
                     Find(
@@ -245,11 +255,25 @@ fun ChorusScreen(container: AppContainer, onBack: () -> Unit, onSaved: () -> Uni
     }
     val available = remember { container.birdSong.isAvailable() }
 
+    // Backing out of a long recording by accident would lose it, so check first.
+    var confirmLeave by remember { mutableStateOf(false) }
+    val leave: () -> Unit = { if (st.recording || st.heard.isNotEmpty()) confirmLeave = true else onBack() }
+    BackHandler(onBack = leave)
+    if (confirmLeave) {
+        AlertDialog(
+            onDismissRequest = { confirmLeave = false },
+            title = { Text("Discard this recording?") },
+            text = { Text("The birds heard so far haven't been saved.") },
+            confirmButton = { TextButton(onClick = { confirmLeave = false; vm.stop(); onBack() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Keep going") } },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Dawn chorus") },
-                navigationIcon = { IconButton(onClick = { vm.stop(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
         },
     ) { padding ->

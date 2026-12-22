@@ -51,6 +51,7 @@ import com.nativefinds.app.AppContainer
 import com.nativefinds.app.info.NearbySpecies
 import com.nativefinds.app.ui.common.PestRed
 import com.nativefinds.app.ui.common.establishmentLabel
+import com.nativefinds.app.util.catching
 
 private enum class Radius(val km: Int, val label: String) { NEAR(1, "1 km"), LOCAL(5, "5 km"), AREA(25, "25 km") }
 private enum class Period(val days: Int?, val label: String) {
@@ -73,13 +74,13 @@ fun NearbyScreen(container: AppContainer, onBack: () -> Unit, onOpenSpecies: (St
 
     LaunchedEffect(radius, period, settings?.regionPlaceId, settings?.offlineMode) {
         val s = settings ?: return@LaunchedEffect
-        if (s.offlineMode) { error = "Nearby sightings need the internet. Turn off offline mode to use them."; return@LaunchedEffect }
+        if (s.offlineMode) { loading = false; error = "Nearby sightings need the internet. Turn off offline mode to use them."; return@LaunchedEffect }
         loading = true; error = null
         val loc = container.location.current()
         if (loc == null) {
             error = "Couldn't get your location. Check location permission and GPS."
         } else {
-            runCatching { container.inat.nearbySpecies(loc.latitude, loc.longitude, radius.km, period.days, s.regionPlaceId) }
+            catching { container.inat.nearbySpecies(loc.latitude, loc.longitude, radius.km, period.days, s.regionPlaceId) }
                 .onSuccess { list = it }
                 .onFailure { error = "Couldn't load sightings: ${it.message}" }
         }

@@ -3,6 +3,7 @@ package com.nativefinds.app.id
 import android.util.Base64
 import com.nativefinds.app.data.AppSettings
 import com.nativefinds.app.data.PhotoStore
+import com.nativefinds.app.util.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,7 +23,7 @@ class OllamaClient {
         withContext(Dispatchers.IO) {
             if (!settings.pcAiConfigured) throw IdentificationException("Set up your PC AI in Settings")
             val images = JSONArray()
-            photoPaths.take(4).forEach {
+            photoPaths.take(5).forEach {
                 images.put(Base64.encodeToString(PhotoStore.jpegBytes(it, maxSide = 1024), Base64.NO_WRAP))
             }
             val prompt = """
@@ -55,7 +56,7 @@ class OllamaClient {
             }
             call.use { resp ->
                 val text = resp.body?.string().orEmpty()
-                if (resp.code in setOf(502, 503, 504, 521, 522, 523, 530)) throw PcUnreachableException(describeError(resp.code, text))
+                if (resp.code in setOf(502, 503, 504, 521, 522, 523, 524, 530)) throw PcUnreachableException(describeError(resp.code, text))
                 if (!resp.isSuccessful) throw IdentificationException(describeError(resp.code, text))
                 val content = JSONObject(text).optJSONObject("message")?.optString("content").orEmpty()
                 parse(content)
@@ -86,7 +87,8 @@ class OllamaClient {
     private fun describeError(code: Int, body: String): String = when (code) {
         401, 403 -> "The PC refused the request ($code). Check the Cloudflare Access client ID and secret."
         404 -> if (body.contains("model", ignoreCase = true)) "That model isn't installed on the PC" else "PC AI address not found (404)"
-        502, 503, 530 -> "The PC isn't reachable right now ($code). Is it on, with Ollama and the tunnel running?"
+        504, 524 -> "The PC took too long to answer ($code). The model may still be loading; try again in a minute."
+        502, 503, 521, 522, 523, 530 -> "The PC isn't reachable right now ($code). Is it on, with Ollama and the tunnel running?"
         else -> "PC AI error $code"
     }
 
@@ -99,15 +101,15 @@ class OllamaClient {
         val arr = obj.optJSONArray("candidates") ?: JSONArray()
         val candidates = (0 until arr.length()).mapNotNull { i ->
             val c = arr.optJSONObject(i) ?: return@mapNotNull null
-            val name = c.optString("scientific_name").trim().ifBlank { return@mapNotNull null }
+            val name = c.text("scientific_name") ?: return@mapNotNull null
             Candidate(
                 scientificName = name,
-                commonName = c.optString("common_name").trim().ifBlank { null },
+                commonName = c.text("common_name"),
                 score = c.optDouble("confidence", 0.0).toFloat().coerceIn(0f, 1f),
                 source = IdSource.PC_AI,
-                note = c.optString("reason").trim().ifBlank { null },
+                note = c.text("reason"),
             )
         }
-        return Opinion(candidates, obj.optString("notes").trim().ifBlank { null })
+        return Opinion(candidates, obj.text("notes"))
     }
 }

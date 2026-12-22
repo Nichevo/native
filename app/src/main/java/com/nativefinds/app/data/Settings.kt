@@ -39,6 +39,11 @@ data class AppSettings(
     val dropboxConnected: Boolean get() = dropboxAppKey.isNotBlank() && dropboxRefreshToken.isNotBlank()
 
     val pcAiConfigured: Boolean get() = pcAiUrl.isNotBlank() && pcAiModel.isNotBlank()
+
+    /** These settings, but for the region a find was made in, which may not be the current one. */
+    fun forRegion(placeId: Int?): AppSettings =
+        if (placeId == null || placeId == regionPlaceId) this
+        else copy(regionPlaceId = placeId, regionName = Regions.nameFor(placeId))
 }
 
 class SettingsRepository(private val context: Context) {

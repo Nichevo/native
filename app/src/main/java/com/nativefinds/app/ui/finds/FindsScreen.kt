@@ -52,6 +52,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,12 +75,12 @@ import com.nativefinds.app.id.Category
 import com.nativefinds.app.ui.common.FindThumb
 import com.nativefinds.app.ui.common.establishmentLabel
 import com.nativefinds.app.ui.common.formatDate
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private enum class Kind(val label: String) { ALL("All"), BIRDS("🐦 Birds"), PLANTS("🌿 Plants"), BUGS("🐞 Bugs"), LIZARDS("🦎 Lizards") }
 private enum class Origin(val label: String) { ANY("Any"), NATIVE("Native"), ENDEMIC("Endemic only"), INTRODUCED("Introduced"), PESTS("Pests") }
@@ -112,6 +113,11 @@ private fun startOfDay(ms: Long, daysAgo: Int = 0): Long = Calendar.getInstance(
     add(Calendar.DAY_OF_YEAR, -daysAgo)
     set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
 }.timeInMillis
+
+/** The date picker gives days as midnight UTC; this is when that day (plus [plusDays]) starts here. */
+private fun startOfPickedDay(utcMidnight: Long, plusDays: Long = 0): Long =
+    java.time.Instant.ofEpochMilli(utcMidnight).atZone(java.time.ZoneOffset.UTC).toLocalDate().plusDays(plusDays)
+        .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
 
 private fun dayLabel(ms: Long, now: Long): String {
     val today = startOfDay(now)
@@ -156,6 +162,7 @@ fun FindsScreen(
     var rangeEnd by rememberSaveable { mutableStateOf<Long?>(null) }
     var placeFilter by rememberSaveable { mutableStateOf(EVERYWHERE) }
     var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var nowhere by remember { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf(SortBy.NEWEST) }
     var view by rememberSaveable { mutableStateOf(View.LIST) }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -215,8 +222,8 @@ fun FindsScreen(
                     When.MONTH -> f.createdAt >= startOfDay(now, 29)
                     When.YEAR -> Calendar.getInstance().apply { timeInMillis = f.createdAt }.get(Calendar.YEAR) ==
                         Calendar.getInstance().get(Calendar.YEAR)
-                    When.RANGE -> (rangeStart == null || f.createdAt >= startOfDay(rangeStart!!)) &&
-                        (rangeEnd == null || f.createdAt < startOfDay(rangeEnd!!) + 86_400_000L)
+                    When.RANGE -> (rangeStart == null || f.createdAt >= startOfPickedDay(rangeStart!!)) &&
+                        (rangeEnd == null || f.createdAt < startOfPickedDay(rangeEnd!!, 1))
                 } &&
                 when (placeFilter) {
                     EVERYWHERE -> true
@@ -264,8 +271,20 @@ fun FindsScreen(
         placeFilter = EVERYWHERE; sort = SortBy.NEWEST
     }
     fun pickPlace(id: Long) {
+        if (id == NEAR_ME) { here = null; nowhere = false }
         placeFilter = id
-        if (id == NEAR_ME) scope.launch { container.location.current()?.let { here = it.latitude to it.longitude } }
+    }
+    // Also runs when you come back from a find: the filter is remembered, but where you are has to be found again.
+    LaunchedEffect(placeFilter, here == null, nowhere) {
+        if (placeFilter == NEAR_ME && here == null && !nowhere) {
+            val loc = container.location.current()
+            if (loc != null) here = loc.latitude to loc.longitude else nowhere = true
+        }
+    }
+    val nearMeNote = when {
+        here != null -> "Within 1 km of where you are now."
+        nowhere -> "Couldn't get your location. Check it's on and allowed for Native Finds."
+        else -> "Finding where you are…"
     }
 
     Scaffold(
@@ -344,7 +363,7 @@ fun FindsScreen(
                         show.forEach { s -> add(s.label to { setShow(show - s) }) }
                         if (period == When.RANGE) {
                             val df = DateFormat.getDateInstance(DateFormat.MEDIUM)
-                            add("${rangeStart?.let { df.format(Date(it)) } ?: "…"} – ${rangeEnd?.let { df.format(Date(it)) } ?: "…"}" to {
+                            add("${rangeStart?.let { df.format(Date(startOfPickedDay(it))) } ?: "…"} – ${rangeEnd?.let { df.format(Date(startOfPickedDay(it))) } ?: "…"}" to {
                                 period = When.ANY; rangeStart = null; rangeEnd = null
                             })
                         } else if (period != When.ANY) add(period.label to { period = When.ANY })
@@ -372,7 +391,7 @@ fun FindsScreen(
                         )
                     } else if (shown.isEmpty()) {
                         Column {
-                            Text("Nothing matches these filters.", style = MaterialTheme.typography.bodyMedium)
+                            Text(if (placeFilter == NEAR_ME && here == null) nearMeNote else "Nothing matches these filters.", style = MaterialTheme.typography.bodyMedium)
                             TextButton(onClick = { clearAll(); kind = Kind.ALL; query = "" }) { Text("Clear filters") }
                         }
                     } else if (view == View.SPECIES) {
@@ -455,7 +474,7 @@ fun FindsScreen(
                 }
                 if (placeFilter == NEAR_ME) {
                     Text(
-                        if (here == null) "Finding where you are…" else "Within 1 km of where you are now.",
+                        nearMeNote,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

@@ -4,20 +4,21 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import androidx.work.Constraints
+import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.NativeFindsApp
 import com.nativefinds.app.data.AppDatabase
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.nativefinds.app.util.catching
 import java.io.File
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Backs up the finds database and every photo and sound to the user's Dropbox app folder, and
@@ -35,16 +36,22 @@ class BackupManager(private val context: Context, private val c: AppContainer) {
         if (!s.dropboxConnected) error("Dropbox isn't set up yet")
         val token = Dropbox.accessToken(s.dropboxAppKey, s.dropboxRefreshToken)
 
-        // A consistent copy of the database.
-        c.db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
+        // A consistent copy of the database: holding a write transaction stops saves from landing mid-copy.
         val snap = File(context.cacheDir, "backup/${AppDatabase.NAME}").apply { parentFile?.mkdirs() }
-        dbFile.copyTo(snap, overwrite = true)
+        val live = c.db.openHelper.writableDatabase
+        live.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
+        live.beginTransactionNonExclusive()
+        try {
+            dbFile.copyTo(snap, overwrite = true)
+        } finally {
+            live.endTransaction()
+        }
         Dropbox.upload(token, snap, "/${AppDatabase.NAME}", overwrite = true)
         Dropbox.upload(token, snap, "/history/finds-${LocalDate.now()}.db", overwrite = true)
         snap.delete()
 
         val have = Dropbox.listNames(token, "/photos")
-        val files = photosDir.listFiles().orEmpty().filter { it.isFile }
+        val files = photosDir.listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".part") }
         val todo = files.filter { it.name !in have }
         todo.forEachIndexed { i, f ->
             onProgress(i, todo.size)
@@ -71,8 +78,8 @@ class BackupManager(private val context: Context, private val c: AppContainer) {
         } catch (e: Dropbox.NotFound) {
             error("There's no backup in this Dropbox yet")
         }
-        val header = tmp.inputStream().use { ByteArray(16).also { b -> it.read(b) } }
-        if (!String(header, Charsets.US_ASCII).startsWith("SQLite format 3")) error("The backup file looks damaged")
+        val version = SqliteHeader.userVersion(tmp) ?: error("The backup file looks damaged")
+        if (version > AppDatabase.VERSION) error("This backup was made by a newer version of the app. Update the app first, then restore.")
 
         val names = Dropbox.listNames(token, "/photos")
         photosDir.mkdirs()
@@ -83,17 +90,20 @@ class BackupManager(private val context: Context, private val c: AppContainer) {
         }
 
         onProgress("Putting it all in place…")
-        c.db.close()
-        listOf("", "-wal", "-shm", "-journal").forEach { File(dbFile.path + it).delete() }
-        tmp.copyTo(dbFile, overwrite = true)
+        // Get the new database completely ready beside the old one before touching the finds on this phone.
+        val ready = File(dbFile.path + ".restored")
+        tmp.copyTo(ready, overwrite = true)
         tmp.delete()
-        fixPaths()
+        fixPaths(ready)
+        c.db.close()
+        listOf("-wal", "-shm", "-journal").forEach { File(dbFile.path + it).delete() }
+        if (!ready.renameTo(dbFile)) error("Couldn't replace the finds on this phone. Close the app and try again.")
         restartApp()
     }
 
     /** Photo paths in the backup point at the old phone's folder; point them at this one. */
-    private fun fixPaths() {
-        val db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+    private fun fixPaths(file: File) {
+        val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE)
         try {
             val dir = photosDir.path
             for ((table, col) in listOf("finds" to "photoPath", "find_photos" to "path")) {
@@ -142,7 +152,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val c = (applicationContext as NativeFindsApp).container
         val s = c.settings.current()
         if (!s.dropboxConnected || !s.autoBackup || s.offlineMode) return Result.success()
-        return runCatching { c.backup.backup() }.fold(
+        return catching { c.backup.backup() }.fold(
             onSuccess = { Result.success() },
             onFailure = { e ->
                 c.state.lastBackupMessage = "Last automatic backup failed: ${e.message}"

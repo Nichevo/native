@@ -1,7 +1,7 @@
 package com.nativefinds.app.id
 
-import com.nativefinds.app.audio.isAudioPath
 import android.content.Context
+import androidx.room.withTransaction
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -11,9 +11,14 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.nativefinds.app.AppContainer
 import com.nativefinds.app.NativeFindsApp
+import com.nativefinds.app.audio.isAudioPath
+import com.nativefinds.app.data.Find
+import com.nativefinds.app.data.IdRun
 import com.nativefinds.app.ui.common.formatDate
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 
 /**
  * Works through finds waiting for the PC AI. Runs when the phone has a connection; if the PC is still
@@ -34,13 +39,15 @@ class PcQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 continue
             }
             val opinion = try {
-                c.identifier.secondOpinion(photos, s)
+                c.identifier.secondOpinion(photos, s.forRegion(f.regionPlaceId))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: PcUnreachableException) {
                 return Result.retry()
             } catch (e: Exception) {
-                c.db.finds().update(
-                    f.copy(pendingPc = false, notes = appendNote(f.notes, "PC AI couldn't check this find: ${e.message}")),
-                )
+                updateIfPending(c, f.id) {
+                    it.copy(pendingPc = false, notes = appendNote(it.notes, "PC AI couldn't check this find: ${e.message}"))
+                }
                 continue
             }
             val top = opinion.candidates.firstOrNull()
@@ -55,29 +62,41 @@ class PcQueueWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 }
                 opinion.notes?.let { append(". ").append(it) }
             }
-            val updated = if (f.scientificName == null && top != null) {
-                f.copy(
+            val run = IdHistory.run(
+                f.id, System.currentTimeMillis(), IdHistory.PC, "Your PC checked it later",
+                "Your PC's AI model (${s.pcAiModel}) looked at all ${photos.size} photo${if (photos.size == 1) "" else "s"} together. " +
+                    "Its % is the model's own estimate of how sure it is, not a calculated probability." +
+                    (opinion.notes?.let { " It said: $it" } ?: ""),
+                opinion.candidates,
+            )
+            updateIfPending(c, f.id, run) { now ->
+                if (now.scientificName == null && top != null) now.copy(
                     scientificName = top.scientificName,
                     commonName = top.commonName,
                     confidence = top.score,
                     idSource = IdSource.PC_AI.label,
                     establishment = top.establishment,
                     pendingPc = false,
-                    notes = appendNote(f.notes, summary),
+                    notes = appendNote(now.notes, summary),
                 )
-            } else {
-                f.copy(pendingPc = false, notes = appendNote(f.notes, summary))
+                else now.copy(pendingPc = false, notes = appendNote(now.notes, summary))
             }
-            c.db.finds().update(updated)
-            c.db.idRuns().insert(listOf(IdHistory.run(
-                f.id, System.currentTimeMillis(), IdHistory.PC, "Your PC checked it later",
-                "Your PC's AI model (${s.pcAiModel}) looked at all ${photos.size} photo${if (photos.size == 1) "" else "s"} together. " +
-                    "Its % is the model's own estimate of how sure it is, not a calculated probability." +
-                    (opinion.notes?.let { " It said: $it" } ?: ""),
-                opinion.candidates,
-            )))
         }
         return Result.success()
+    }
+
+    /**
+     * The PC can take minutes, and the find may have been edited or deleted meanwhile, so change the
+     * find as it is now rather than writing back the copy we started from.
+     */
+    private suspend fun updateIfPending(c: AppContainer, id: Long, run: IdRun? = null, change: (Find) -> Find) {
+        c.db.withTransaction {
+            val now = c.db.finds().get(id)
+            if (now != null && now.pendingPc) {
+                c.db.finds().update(change(now))
+                if (run != null) c.db.idRuns().insert(listOf(run))
+            }
+        }
     }
 
     private fun categoryOf(name: String) = runCatching { Category.valueOf(name) }.getOrDefault(Category.OTHER)
