@@ -265,7 +265,7 @@ class INatClient {
         val req = Request.Builder().url(url).get().build()
         Http.client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("iNaturalist error ${resp.code}")
-            return JSONObject(resp.body?.string().orEmpty())
+            return JSONObject(resp.body.string())
         }
     }
 

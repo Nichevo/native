@@ -24,11 +24,13 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
+          export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p $ANDROID_AVD_HOME
           which convert || sudo apt-get install -y -qq imagemagick > /dev/null
           yes | sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
           echo no | avdmanager create avd -n t -k "system-images;android-35;google_apis;x86_64" -d pixel_6 > /dev/null
           (emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emu.log 2>&1 &)
-          timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          sleep 5; head -40 emu.log
+          timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { cat emu.log | tail -60; df -h .; exit 1; }
           adb shell settings put global window_animation_scale 0
           convert -size 800x800 gradient:skyblue-green -fill brown -draw 'ellipse 400,400 180,110 0,360' bird.png
           python3 smoke/drive.py "$(grep -rhoP 'EXTRA_ROUTE = "\K[^"]+' app/src/main/java)"

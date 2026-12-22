@@ -459,7 +459,7 @@ class IdentifyViewModel(private val c: AppContainer, private val editFindId: Lon
             ?.let { IdHistory.candidates(it).firstOrNull()?.scientificName }
         val changed = sel != null && if (base == null) !sel.scientificName.equals(lastTop, ignoreCase = true)
             else !sel.scientificName.equals(base.scientificName, ignoreCase = true)
-        val choice = if (changed && sel != null) listOf(
+        val choice = if (changed) listOf(
             IdHistory.run(
                 id, now, IdHistory.CHOICE,
                 (if (base?.scientificName != null) "You changed it to " else "You chose ") + (info?.commonName ?: sel.commonName ?: sel.scientificName),

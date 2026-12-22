@@ -34,7 +34,7 @@ class PlantNetClient {
             val body = form.build()
             val req = Request.Builder().url(url).post(body).build()
             Http.client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.body.string()
                 when {
                     resp.code == 404 -> return@withContext emptyList()
                     resp.code == 401 || resp.code == 403 ->
