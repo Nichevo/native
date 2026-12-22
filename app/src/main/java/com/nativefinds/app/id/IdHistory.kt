@@ -1,6 +1,7 @@
 package com.nativefinds.app.id
 
 import com.nativefinds.app.data.IdRun
+import com.nativefinds.app.info.SpeciesNames
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -59,9 +60,13 @@ object IdHistory {
 
     private fun decode(arr: JSONArray): List<Candidate> = (0 until arr.length()).mapNotNull { i ->
         val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val saved = o.optString("name")
+        val common = o.optString("common").takeIf { !o.isNull("common") && it.isNotBlank() }
+        // Older versions saved on-phone matches as the model's id, with the scientific name as the common one.
+        val name = SpeciesNames.fromModel(saved, common) ?: return@mapNotNull null
         Candidate(
-            scientificName = o.optString("name").ifBlank { return@mapNotNull null },
-            commonName = o.optString("common").takeIf { !o.isNull("common") && it.isNotBlank() },
+            scientificName = name,
+            commonName = common.takeIf { !SpeciesNames.isModelId(saved) },
             score = o.optDouble("score", 0.0).toFloat(),
             source = runCatching { IdSource.valueOf(o.optString("source")) }.getOrDefault(IdSource.MANUAL),
             regionMatch = runCatching { RegionMatch.valueOf(o.optString("region")) }.getOrDefault(RegionMatch.UNKNOWN),

@@ -64,6 +64,19 @@ object SpeciesNames {
         return current(species).lowercase().replace("×", "x")
     }
 
+    /**
+     * The scientific name in an on-phone model's result, or null for "background" / "None". Each result
+     * has a name and an id ("/m/03nrd74", "/g/11c5fzd0l_" or a bare number), and either can come first.
+     */
+    fun fromModel(label: String?, displayName: String?): String? {
+        val parts = listOfNotNull(label, displayName).map { it.trim() }
+        if (parts.any { it.equals("background", ignoreCase = true) || it.equals("none", ignoreCase = true) }) return null
+        return parts.firstOrNull { it.isNotEmpty() && !isModelId(it) }
+    }
+
+    /** True for the ids the on-phone models use, which versions up to 0.1.53 saved in place of the name. */
+    fun isModelId(name: String): Boolean = name.startsWith("/") || (name.isNotEmpty() && name.all { it.isDigit() })
+
     /** "Genus species subspecies" -> "Genus species"; anything else (hybrids, "var.", genus only) unchanged. */
     fun speciesOf(name: String): String {
         val parts = name.trim().split(SPACES)

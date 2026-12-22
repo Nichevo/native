@@ -2,6 +2,7 @@ package com.nativefinds.app.id
 
 import android.content.Context
 import com.nativefinds.app.data.PhotoStore
+import com.nativefinds.app.info.SpeciesNames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,7 +46,7 @@ class OnDeviceClassifier(private val context: Context) {
                 val results = classifier.classify(TensorImage.fromBitmap(bitmap))
                 results.flatMap { it.categories }
                     .mapNotNull {
-                        val name = modelSpeciesName(it.label, it.displayName) ?: return@mapNotNull null
+                        val name = SpeciesNames.fromModel(it.label, it.displayName) ?: return@mapNotNull null
                         Candidate(scientificName = name, commonName = null, score = it.score, source = IdSource.ON_DEVICE)
                     }
                     .sortedByDescending { it.score }
@@ -56,14 +57,4 @@ class OnDeviceClassifier(private val context: Context) {
     private companion object {
         const val MAX_RESULTS = 15
     }
-}
-
-/**
- * The scientific name in a model's result, or null for "background" / "None". Each result carries the
- * name and an id ("/m/03nrd74", "/g/11c5fzd0l_" or a bare number), and either can be the label.
- */
-internal fun modelSpeciesName(label: String?, displayName: String?): String? {
-    val parts = listOfNotNull(label, displayName).map { it.trim() }
-    if (parts.any { it.equals("background", ignoreCase = true) || it.equals("none", ignoreCase = true) }) return null
-    return parts.firstOrNull { p -> p.isNotEmpty() && !p.startsWith("/") && !p.all { it.isDigit() } }
 }
