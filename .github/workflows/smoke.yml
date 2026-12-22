@@ -32,5 +32,7 @@ jobs:
           sleep 5; head -40 emu.log
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done' || { cat emu.log | tail -60; df -h .; exit 1; }
           adb shell settings put global window_animation_scale 0
-          convert -size 800x800 gradient:skyblue-green -fill brown -draw 'ellipse 400,400 180,110 0,360' bird.png
+          U=$(curl -sf 'https://api.inaturalist.org/v1/taxa?q=Turdus+merula&rank=species&per_page=1' | jq -r '.results[0].default_photo.medium_url')
+          echo "PHOTO $U"; curl -sfL "$U" -o bird.jpg
+          convert bird.jpg -resize 1200x1200 -depth 16 -define png:bit-depth=16 -define png:color-type=2 bird.png; identify bird.png
           python3 smoke/drive.py "$(grep -rhoP 'EXTRA_ROUTE = "\K[^"]+' app/src/main/java)"
