@@ -1,0 +1,34 @@
+name: Temporary emulator check
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: ./scripts/fetch-models.sh
+      - run: |
+          sed -i 's/"armeabi-v7a")/"x86_64")/' app/build.gradle.kts
+          ./gradlew --no-daemon assembleRelease > build.log 2>&1 || { grep -E "^e:|went wrong|^ +>|requires" -A3 build.log | head -60; exit 1; }
+          cp app/build/outputs/apk/release/*.apk app.apk
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
+          which convert || sudo apt-get install -y -qq imagemagick > /dev/null
+          yes | sdkmanager --install emulator platform-tools "system-images;android-35;google_apis;x86_64" > /dev/null
+          echo no | avdmanager create avd -n t -k "system-images;android-35;google_apis;x86_64" -d pixel_6 > /dev/null
+          (emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > emu.log 2>&1 &)
+          timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
+          adb shell settings put global window_animation_scale 0
+          convert -size 800x800 gradient:skyblue-green -fill brown -draw 'ellipse 400,400 180,110 0,360' bird.png
+          python3 smoke/drive.py "$(grep -rhoP 'EXTRA_ROUTE = "\K[^"]+' app/src/main/java)"
