@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Downloads Google's AIY on-device classifiers (Apache 2.0) from Kaggle Models into the app's assets.
-# Used by CI; you can also run it locally before building. Missing models are not fatal: the app
-# then falls back to online identification.
+# Used by CI; you can also run it locally before building. Missing models are not fatal unless
+# REQUIRE_MODELS=1 (as in CI): the app then falls back to online identification.
+# A file that doesn't match its SHA-256 below always stops the script. If a model is deliberately
+# updated, check where it came from, then change its checksum here.
 set -uo pipefail
 
 DEST="$(cd "$(dirname "$0")/.." && pwd)/app/src/main/assets/models"
@@ -15,6 +17,30 @@ declare -A HANDLES=(
   [plants]="google/aiy/tfLite/vision-classifier-plants-v1"
   [insects]="google/aiy/tfLite/vision-classifier-insects-v1"
 )
+
+declare -A SHA256=(
+  [birds.tflite]="95f59df4cff9053355abcd0b6e5e7e740f6eae19ed8cded32e2c3e8068195093"
+  [plants.tflite]="9ff2cc02d066fc266045ce299f04fb76907d9313d576881b61c255aa19433521"
+  [insects.tflite]="f4cf927e8aabd4071ccfda7c279ac89a28b4f35c9c20eee731d6be1c14c165fe"
+  [birdnet.tflite]="5c64ba3ffab264ccbfafe784896392051a86be63b0cc507e7683db7df114546b"
+  [birdnet_labels.txt]="b50b77b7c3dfe40cd637e8cccdca0173a0a4ddee8867b830ff3c1a566f477f16"
+)
+
+# Stops the build if a model isn't the exact file expected, so a changed or tampered download never ships.
+verify() {
+  local file="$DEST/$1" actual
+  actual="$(sha256sum "$file" | cut -d' ' -f1)"
+  if [ "$actual" != "${SHA256[$1]}" ]; then
+    rm -f "$file"
+    echo "::error::$1 is not the expected file (SHA-256 $actual)"
+    exit 1
+  fi
+}
+
+missing() {
+  if [ "${REQUIRE_MODELS:-0}" = 1 ]; then echo "::error::$1"; exit 1; fi
+  echo "::warning::$1"
+}
 
 fetch_with_kagglehub() {
   local handle="$1" out="$2"
@@ -46,12 +72,13 @@ fetch_with_curl() {
 
 for name in "${!HANDLES[@]}"; do
   out="$DEST/$name.tflite"
-  if [ -s "$out" ]; then echo "✓ $name already present"; continue; fi
+  if [ -s "$out" ]; then verify "$name.tflite"; echo "✓ $name already present"; continue; fi
   if fetch_with_kagglehub "${HANDLES[$name]}" "$out" || fetch_with_curl "${HANDLES[$name]}" "$out"; then
+    verify "$name.tflite"
     echo "✓ $name: $(du -h "$out" | cut -f1)"
   else
     rm -f "$out"
-    echo "::warning::Could not download the $name model; the app will build without it"
+    missing "Could not download the $name model"
   fi
 done
 
@@ -86,15 +113,20 @@ if [ ! -s "$DEST/birdnet.tflite" ]; then
     if [ -n "$model" ] && [ -n "$labels" ]; then
       cp "$model" "$DEST/birdnet.tflite"
       cp "$labels" "$DEST/birdnet_labels.txt"
+      verify birdnet.tflite
+      verify birdnet_labels.txt
       echo "✓ BirdNET: $(du -h "$DEST/birdnet.tflite" | cut -f1), $(wc -l < "$DEST/birdnet_labels.txt") labels from $(basename "$model") / $(basename "$labels")"
       head -3 "$DEST/birdnet_labels.txt"
       for sp in "Prosthemadera novaeseelandiae" "Anthornis melanura" "Apteryx mantelli" "Petroica longipes" "Strigops habroptilus" "Ninox novaeseelandiae"; do
         grep -qi "$sp" "$DEST/birdnet_labels.txt" && echo "  knows $sp" || echo "  missing $sp"
       done
     else
-      echo "::warning::BirdNET zip had no model or labels; bird-song ID will be unavailable"
+      missing "BirdNET zip had no model or labels; bird-song ID would be unavailable"
     fi
   else
-    echo "::warning::Could not download BirdNET; bird-song ID will be unavailable"
+    missing "Could not download BirdNET; bird-song ID would be unavailable"
   fi
+else
+  verify birdnet.tflite
+  verify birdnet_labels.txt
 fi

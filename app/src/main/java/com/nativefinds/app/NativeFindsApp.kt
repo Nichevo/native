@@ -13,6 +13,7 @@ import com.nativefinds.app.info.INatClient
 import com.nativefinds.app.info.RegionPackRepository
 import com.nativefinds.app.info.SpeciesRepository
 import com.nativefinds.app.util.LongTask
+import com.nativefinds.app.util.catching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +39,7 @@ class AppContainer(app: Application) {
     val ollama = OllamaClient()
     val regions = RegionPackRepository(db, inat)
     val species = SpeciesRepository(db, inat)
+    val speciesSearch = com.nativefinds.app.info.SpeciesSearch(db, inat)
     val speciesDetails = com.nativefinds.app.info.SpeciesDetailsRepository(db)
     val pests = com.nativefinds.app.info.PestList(app)
     val birdSong = com.nativefinds.app.audio.BirdSongClassifier(app)
@@ -65,7 +67,9 @@ class NativeFindsApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.nativefinds.app.info.SpeciesNames.load(this)
         container = AppContainer(this)
+        container.scope.launch { catching { container.species.updateOldNames() } }
         com.nativefinds.app.id.PcQueueWorker.schedule(this)
         com.nativefinds.app.alerts.AlertNotifier.createChannel(this)
         kotlinx.coroutines.MainScope().launch {

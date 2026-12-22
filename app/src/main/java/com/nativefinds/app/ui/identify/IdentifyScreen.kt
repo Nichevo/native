@@ -44,7 +44,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,17 +57,46 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.nativefinds.app.AppContainer
+import com.nativefinds.app.data.AppSettings
 import com.nativefinds.app.id.Category
+import com.nativefinds.app.info.SpeciesHit
 import com.nativefinds.app.ui.common.CandidateRow
 import com.nativefinds.app.ui.common.PestBanner
 import com.nativefinds.app.ui.common.SpeciesInfoCard
+import com.nativefinds.app.ui.common.SpeciesPicker
+import com.nativefinds.app.ui.map.LocationPicker
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: String? = null, onBack: () -> Unit, onSaved: (Long) -> Unit) {
     val vm: IdentifyViewModel = viewModel(key = "identify-${editFindId ?: "new"}") { IdentifyViewModel(container, editFindId) }
     val st by vm.state.collectAsStateWithLifecycle()
+    var placing by rememberSaveable { mutableStateOf(false) }
+    Box {
+        IdentifyForm(container, vm, st, editFindId, start, onBack, onSaved, onPlace = { placing = true })
+        if (placing) {
+            LocationPicker(
+                container,
+                start = st.latitude?.let { lat -> st.longitude?.let { lat to it } },
+                onCancel = { placing = false },
+                onPick = { lat, lng -> vm.setLocation(lat, lng); placing = false },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun IdentifyForm(
+    container: AppContainer,
+    vm: IdentifyViewModel,
+    st: IdentifyState,
+    editFindId: Long?,
+    start: String?,
+    onBack: () -> Unit,
+    onSaved: (Long) -> Unit,
+    onPlace: () -> Unit,
+) {
 
     val leave = { if (!vm.state.value.saving) { vm.discard(); onBack() } }
     BackHandler(onBack = leave)
@@ -211,7 +239,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                LocationLine(st, onRetry = { vm.locate() })
+                LocationLine(st, onRetry = { vm.locate() }, onPlace = onPlace)
             }
 
             if (st.identifying) {
@@ -306,7 +334,7 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
                         }
                     }
                 }
-                ManualEntry(onEnter = vm::enterManually)
+                ManualEntry(container, st.settings, onPick = vm::enter, onTyped = vm::enterManually)
             }
 
             st.selected?.let { sel ->
@@ -349,39 +377,31 @@ fun IdentifyScreen(container: AppContainer, editFindId: Long? = null, start: Str
 }
 
 @Composable
-private fun LocationLine(st: IdentifyState, onRetry: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.MyLocation, null, Modifier.size(18.dp))
-        val text = when {
-            st.locating -> "  Getting location…"
-            st.latitude != null && st.longitude != null ->
-                "  %.5f, %.5f".format(st.latitude, st.longitude) + (st.accuracy?.let { " (±${it.toInt()} m)" } ?: "")
-            st.fromGallery -> "  This photo has no location saved in it"
-            else -> "  No location"
+private fun LocationLine(st: IdentifyState, onRetry: () -> Unit, onPlace: () -> Unit) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.MyLocation, null, Modifier.size(18.dp))
+            val text = when {
+                st.locating -> "  Getting location…"
+                st.latitude != null && st.longitude != null ->
+                    "  %.5f, %.5f".format(st.latitude, st.longitude) + (st.accuracy?.let { " (±${it.toInt()} m)" } ?: "")
+                st.fromGallery -> "  This photo has no location saved in it"
+                else -> "  No location"
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium)
         }
-        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        if (!st.locating) TextButton(onClick = onRetry) { Text(if (st.latitude == null) "Use where I am now" else "Refresh") }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton(onClick = onPlace) { Text(if (st.latitude == null) "Set on map" else "Move on map") }
+            if (!st.locating) TextButton(onClick = onRetry) { Text("Use where I am now") }
+        }
     }
 }
 
 @Composable
-private fun ManualEntry(onEnter: (String) -> Unit) {
+private fun ManualEntry(container: AppContainer, settings: AppSettings, onPick: (SpeciesHit) -> Unit, onTyped: (String) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    var text by remember { mutableStateOf("") }
-    if (!open) {
-        TextButton(onClick = { open = true }) { Text("I know what it is") }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text("Scientific name") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = { onEnter(text); open = false }) { Text("Use") }
-        }
-    }
+    if (open) SpeciesPicker(container, settings, onPick = { onPick(it); open = false }, onTyped = { onTyped(it); open = false })
+    else TextButton(onClick = { open = true }) { Text("I know what it is") }
 }
 
 private val TYPE_EMOJI = mapOf(

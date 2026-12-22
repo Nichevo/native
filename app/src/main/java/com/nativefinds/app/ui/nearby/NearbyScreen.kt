@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.info.NearbySpecies
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.ui.common.PestRed
 import com.nativefinds.app.ui.common.establishmentLabel
 import com.nativefinds.app.util.catching
@@ -181,7 +182,7 @@ fun NearbyScreen(container: AppContainer, onBack: () -> Unit, onOpenSpecies: (St
     }
 }
 
-private fun key(name: String): String = name.trim().split(Regex("\\s+")).take(2).joinToString(" ").lowercase()
+private fun key(name: String): String = SpeciesNames.key(name)
 
 @Composable
 private fun <T> Chips(options: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {

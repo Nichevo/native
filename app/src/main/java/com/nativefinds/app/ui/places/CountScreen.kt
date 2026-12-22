@@ -53,6 +53,7 @@ import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.BirdCount
 import com.nativefinds.app.data.BirdCountEntry
 import com.nativefinds.app.id.Category
+import com.nativefinds.app.info.SpeciesNames
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -121,9 +122,9 @@ fun CountScreen(container: AppContainer, placeId: Long?, onBack: () -> Unit, onS
             .map { (_, fs) -> Bird(fs.first().scientificName!!, fs.firstNotNullOfOrNull { it.commonName }) }
         (local + packBirds.take(30)).distinctBy { it.scientificName.lowercase() }
     }
-    val q = query.trim().lowercase()
+    val q = SpeciesNames.fold(query)
     val shown = if (q.isEmpty()) suggestions else packBirds.filter {
-        it.scientificName.lowercase().contains(q) || (it.commonName?.lowercase()?.contains(q) ?: false)
+        SpeciesNames.matches(q, it.scientificName, it.commonName)
     }.distinctBy { it.scientificName.lowercase() }.take(40)
     val counted = tally.filterValues { it > 0 }.keys.mapNotNull { names[it] }
     val elapsed = startedAt?.let { ((now - it) / 1000).toInt() } ?: 0

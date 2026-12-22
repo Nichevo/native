@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.Find
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.ui.places.CountCard
 import com.nativefinds.app.util.open
 import java.text.DateFormat
@@ -61,7 +62,7 @@ data class Hotspot(val lat: Double, val lng: Double, val finds: Int, val species
 
 fun yearOf(ms: Long): Int = Calendar.getInstance().apply { timeInMillis = ms }.get(Calendar.YEAR)
 
-private fun speciesKey(f: Find): String? = f.scientificName?.trim()?.split(Regex("\\s+"))?.take(2)?.joinToString(" ")?.lowercase()
+private fun speciesKey(f: Find): String? = f.scientificName?.let(SpeciesNames::key)
 
 fun lifeList(finds: List<Find>): List<LifeEntry> =
     finds.filter { speciesKey(it) != null }

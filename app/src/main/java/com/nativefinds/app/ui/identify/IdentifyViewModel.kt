@@ -18,6 +18,8 @@ import com.nativefinds.app.id.IdSource
 import com.nativefinds.app.id.Identifier
 import com.nativefinds.app.id.PcQueueWorker
 import com.nativefinds.app.id.PcUnreachableException
+import com.nativefinds.app.info.SpeciesHit
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.util.catching
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -261,6 +263,13 @@ class IdentifyViewModel(private val c: AppContainer, private val editFindId: Lon
         }
     }
 
+    /** You placed the find on the map, which beats any GPS fix still on its way. */
+    fun setLocation(latitude: Double, longitude: Double) {
+        locateJob?.cancel()
+        autoLocate = false
+        _state.update { it.copy(locating = false, latitude = latitude, longitude = longitude, accuracy = null) }
+    }
+
     private fun currentPhotos() = _state.value.photos.map { Identifier.Photo(it.path, it.category) }
 
     fun identify() {
@@ -368,8 +377,16 @@ class IdentifyViewModel(private val c: AppContainer, private val editFindId: Lon
 
     fun enterManually(name: String) {
         if (name.isBlank()) return
-        select(Candidate(scientificName = name.trim(), commonName = null, score = 1f, source = IdSource.MANUAL))
+        select(Candidate(SpeciesNames.current(name.trim()), commonName = null, score = 1f, source = IdSource.MANUAL))
     }
+
+    /** You chose a species by name. */
+    fun enter(hit: SpeciesHit) = select(
+        Candidate(
+            hit.scientificName, hit.commonName, score = 1f, source = IdSource.MANUAL,
+            establishment = hit.establishment, photoUrl = hit.photoUrl, maoriName = hit.maoriName,
+        ),
+    )
 
     fun setNotes(n: String) = _state.update { it.copy(notes = n) }
 
@@ -442,7 +459,7 @@ class IdentifyViewModel(private val c: AppContainer, private val editFindId: Lon
             ?.let { IdHistory.candidates(it).firstOrNull()?.scientificName }
         val changed = sel != null && if (base == null) !sel.scientificName.equals(lastTop, ignoreCase = true)
             else !sel.scientificName.equals(base.scientificName, ignoreCase = true)
-        val choice = if (changed && sel != null) listOf(
+        val choice = if (changed) listOf(
             IdHistory.run(
                 id, now, IdHistory.CHOICE,
                 (if (base?.scientificName != null) "You changed it to " else "You chose ") + (info?.commonName ?: sel.commonName ?: sel.scientificName),

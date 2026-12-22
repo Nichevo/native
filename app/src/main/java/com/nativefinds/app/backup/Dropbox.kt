@@ -99,7 +99,7 @@ object Dropbox {
             .post(file.asRequestBody(octet))
             .build()
         Http.slowClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Dropbox upload failed (${resp.code}): ${resp.body?.string().orEmpty().take(200)}")
+            if (!resp.isSuccessful) error("Dropbox upload failed (${resp.code}): ${resp.body.string().take(200)}")
         }
     }
 
@@ -114,7 +114,7 @@ object Dropbox {
             if (!resp.isSuccessful) error("Dropbox download failed (${resp.code})")
             dest.parentFile?.mkdirs()
             val tmp = File(dest.path + ".part")
-            resp.body!!.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            resp.body.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
             if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
         }
     }
@@ -125,7 +125,7 @@ object Dropbox {
             .post(body.toString().toRequestBody(json))
             .build()
         Http.client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
+            val text = resp.body.string()
             if (resp.code == 409 && text.contains("not_found")) throw NotFound()
             if (!resp.isSuccessful) error("Dropbox error ${resp.code}: ${text.take(200)}")
             return JSONObject(text)
@@ -134,7 +134,7 @@ object Dropbox {
 
     private fun call(req: Request): JSONObject =
         Http.client.newCall(req).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
+            val text = resp.body.string()
             if (!resp.isSuccessful) {
                 val msg = runCatching { JSONObject(text).optString("error_description") }.getOrNull().orEmpty()
                 error("Dropbox said: ${msg.ifBlank { "error ${resp.code}" }}")

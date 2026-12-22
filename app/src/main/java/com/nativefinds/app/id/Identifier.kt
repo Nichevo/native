@@ -2,6 +2,7 @@ package com.nativefinds.app.id
 
 import com.nativefinds.app.data.AppSettings
 import com.nativefinds.app.info.RegionPackRepository
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.info.SpeciesRepository
 import com.nativefinds.app.util.catching
 import kotlinx.coroutines.CancellationException
@@ -55,13 +56,13 @@ class Identifier(
         val raw: List<Candidate> = when {
             main == Category.BIRD -> {
                 onDeviceMethod("bird", photos.size)
-                onDeviceCombined(photos, OnDeviceClassifier.Model.BIRDS, messages, perPhoto)
+                onDeviceCombined(photos, OnDeviceClassifier.Model.BIRDS, settings.regionPlaceId, messages, perPhoto)
             }
 
             main == Category.INSECT -> {
                 val insectPhotos = photos.filter { it.category == Category.INSECT }
                 onDeviceMethod("insect", insectPhotos.size)
-                onDeviceCombined(insectPhotos, OnDeviceClassifier.Model.INSECTS, messages, perPhoto)
+                onDeviceCombined(insectPhotos, OnDeviceClassifier.Model.INSECTS, settings.regionPlaceId, messages, perPhoto)
             }
 
             main == Category.LIZARD -> {
@@ -87,7 +88,7 @@ class Identifier(
                     fromPlantNet
                 } else {
                     onDeviceMethod("plant", plantPhotos.size)
-                    onDeviceCombined(plantPhotos, OnDeviceClassifier.Model.PLANTS, messages, perPhoto)
+                    onDeviceCombined(plantPhotos, OnDeviceClassifier.Model.PLANTS, settings.regionPlaceId, messages, perPhoto)
                 }
             }
 
@@ -96,7 +97,7 @@ class Identifier(
                 emptyList()
             }
         }
-        val merged = mergeSubspecies(raw)
+        val merged = resolveOnline(mergeNames(raw, settings.regionPlaceId), settings)
         val annotated = regions.annotate(merged, settings.regionPlaceId).take(5)
         if (raw.isNotEmpty() && annotated.isEmpty()) messages += "No confident matches"
         if (method != null && annotated.any { it.regionMatch == RegionMatch.NOT_RECORDED }) {
@@ -133,7 +134,8 @@ class Identifier(
         if (!birdSong.isAvailable()) {
             return Result(emptyList(), listOf("The bird-song model isn't in this build."))
         }
-        val raw = mergeSubspecies(birdSong.toCandidates(birdSong.classify(samples, max = 25)))
+        val heard = mergeNames(birdSong.toCandidates(birdSong.classify(samples, max = 25)), settings.regionPlaceId)
+        val raw = resolveOnline(heard, settings)
         val annotated = regions.annotate(raw, settings.regionPlaceId)
             .filter { includeElsewhere || it.regionMatch != RegionMatch.NOT_RECORDED }
             .take(6)
@@ -153,11 +155,12 @@ class Identifier(
     private suspend fun onDeviceCombined(
         photos: List<Photo>,
         model: OnDeviceClassifier.Model,
+        placeId: Int,
         messages: MutableList<String>,
         perPhotoOut: MutableList<PhotoResult>,
     ): List<Candidate> {
         val perPhoto = photos.map { p ->
-            mergeSubspecies(tryOrNote(messages) { onDevice.classify(p.path, model) })
+            mergeNames(tryOrNote(messages) { onDevice.classify(p.path, model) }, placeId)
         }
         if (perPhoto.size > 1) {
             photos.forEachIndexed { i, p -> perPhotoOut += PhotoResult("Photo ${i + 1} (${p.category.label.lowercase()})", perPhoto[i].take(5)) }
@@ -174,29 +177,47 @@ class Identifier(
 
     /**
      * Models often list a subspecies and its species separately ("Porphyrio melanotus melanotus" and
-     * "Porphyrio melanotus"). Fold them into one species entry with the combined score.
+     * "Porphyrio melanotus"), and use names that have since changed. Fold them into one entry per
+     * species, under the name used now, with the combined score.
      */
-    private fun mergeSubspecies(cands: List<Candidate>): List<Candidate> =
-        cands.groupBy { speciesOf(it.scientificName).lowercase() }
+    private suspend fun mergeNames(cands: List<Candidate>, placeId: Int): List<Candidate> =
+        cands.map { c ->
+            val species = SpeciesNames.speciesOf(c.scientificName)
+            val now = regions.currentName(species, placeId)
+            if (now == species) c.copy(scientificName = species) else renamed(c, species, now)
+        }
+            .groupBy { it.scientificName.lowercase() }
             .map { (_, group) ->
-                val best = group.maxBy { it.score }
-                best.copy(
-                    scientificName = speciesOf(best.scientificName),
+                group.maxBy { it.score }.copy(
                     score = group.sumOf { it.score.toDouble() }.toFloat().coerceAtMost(1f),
                     commonName = group.firstNotNullOfOrNull { it.commonName },
                 )
             }
             .sortedByDescending { it.score }
 
-    /** "Genus species subspecies" -> "Genus species"; anything else (hybrids, "var.", genus only) unchanged. */
-    private fun speciesOf(name: String): String {
-        val parts = name.trim().split(Regex("\\s+"))
-        val epithet = Regex("[a-z][a-z-]+")
-        return if (parts.size == 3 && epithet.matches(parts[1]) && epithet.matches(parts[2])) {
-            parts.take(2).joinToString(" ")
-        } else {
-            name.trim()
+    private fun renamed(c: Candidate, from: String, to: String) =
+        c.copy(scientificName = to, note = listOfNotNull(c.note, "Older name: $from").joinToString(". "))
+
+    /**
+     * Catches renamed species the bundled list doesn't have. iNaturalist knows most older names, and
+     * its id for the species is in the region pack beside the current name.
+     */
+    private suspend fun resolveOnline(cands: List<Candidate>, settings: AppSettings): List<Candidate> {
+        val placeId = settings.regionPlaceId
+        if (settings.offlineMode || !regions.hasPack(placeId)) return cands
+        val resolved = coroutineScope {
+            cands.mapIndexed { i, c ->
+                async {
+                    if (i >= 5 || !c.scientificName.contains(' ') || regions.find(placeId, c.scientificName) != null) return@async c
+                    val id = catching { species.info(c.scientificName, placeId, offline = false) }.getOrNull()?.taxonId
+                    val hit = id?.let { regions.findTaxon(placeId, it) }
+                        ?.takeIf { SpeciesNames.sameEpithet(it.scientificName, c.scientificName) }
+                        ?: return@async c
+                    renamed(c, c.scientificName, hit.scientificName)
+                }
+            }.awaitAll()
         }
+        return if (resolved == cands) cands else mergeNames(resolved, placeId)
     }
 
     /** Adds common and Māori names, a photo and native status to each match (cached, so cheap). */
@@ -209,7 +230,7 @@ class Identifier(
                     commonName = info.commonName ?: c.commonName,
                     photoUrl = info.photoUrl,
                     establishment = info.establishment ?: c.establishment,
-                    maoriName = info.maoriName,
+                    maoriName = info.maoriName ?: SpeciesNames.maori(c.scientificName).firstOrNull(),
                     family = c.family ?: info.family,
                 )
             }
@@ -220,7 +241,8 @@ class Identifier(
         if (settings.offlineMode) throw IdentificationException("Offline mode is on")
         val label = photos.map { it.category.label }.distinct().joinToString(", ")
         val op = ollama.identify(photos.map { it.path }, label, settings.regionName, settings)
-        return op.copy(candidates = enrich(regions.annotate(op.candidates, settings.regionPlaceId), settings))
+        val named = resolveOnline(mergeNames(op.candidates, settings.regionPlaceId), settings)
+        return op.copy(candidates = enrich(regions.annotate(named, settings.regionPlaceId), settings))
     }
 
     private suspend fun tryOrNote(messages: MutableList<String>, block: suspend () -> List<Candidate>): List<Candidate> =

@@ -2,6 +2,7 @@ package com.nativefinds.app.id
 
 import android.content.Context
 import com.nativefinds.app.data.PhotoStore
+import com.nativefinds.app.info.SpeciesNames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,8 +11,8 @@ import org.tensorflow.lite.support.image.TensorImage
 import org.tensorflow.lite.task.vision.classifier.ImageClassifier
 
 /**
- * Runs Google's AIY bird and plant classifiers on the phone. Labels in these models are scientific
- * names; "background" / "None" labels are dropped.
+ * Runs Google's AIY bird and plant classifiers on the phone. These models know species by
+ * scientific name only; "background" / "None" results are dropped.
  */
 class OnDeviceClassifier(private val context: Context) {
     enum class Model(val asset: String) {
@@ -44,29 +45,16 @@ class OnDeviceClassifier(private val context: Context) {
                 val bitmap = PhotoStore.loadBitmap(photoPath, maxSide = 1024)
                 val results = classifier.classify(TensorImage.fromBitmap(bitmap))
                 results.flatMap { it.categories }
-                    .filterNot { isBackground(it.label) || isBackground(it.displayName) }
+                    .mapNotNull {
+                        val name = SpeciesNames.fromModel(it.label, it.displayName) ?: return@mapNotNull null
+                        Candidate(scientificName = name, commonName = null, score = it.score, source = IdSource.ON_DEVICE)
+                    }
                     .sortedByDescending { it.score }
                     .take(max)
-                    .map {
-                        val label = it.label.ifBlank { it.displayName }
-                        // displayName in these models is a Knowledge Graph id like "/m/03nrd74", not a name.
-                        val display = it.displayName?.trim().orEmpty()
-                        Candidate(
-                            scientificName = label.trim(),
-                            commonName = display.takeIf { d -> d.isNotBlank() && d != label && !d.startsWith("/") },
-                            score = it.score,
-                            source = IdSource.ON_DEVICE,
-                        )
-                    }
             }
         }
 
     private companion object {
         const val MAX_RESULTS = 15
-    }
-
-    private fun isBackground(label: String?): Boolean {
-        val l = label?.trim()?.lowercase() ?: return false
-        return l == "background" || l == "none" || l.isEmpty()
     }
 }

@@ -55,7 +55,7 @@ class OllamaClient {
                 throw PcUnreachableException("Couldn't reach your PC (${e.message ?: "network error"})", e)
             }
             call.use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = resp.body.string()
                 if (resp.code in setOf(502, 503, 504, 521, 522, 523, 524, 530)) throw PcUnreachableException(describeError(resp.code, text))
                 if (!resp.isSuccessful) throw IdentificationException(describeError(resp.code, text))
                 val content = JSONObject(text).optJSONObject("message")?.optString("content").orEmpty()
@@ -67,7 +67,7 @@ class OllamaClient {
     suspend fun listModels(settings: AppSettings): List<String> = withContext(Dispatchers.IO) {
         if (settings.pcAiUrl.isBlank()) throw IdentificationException("Enter the PC AI address first")
         Http.client.newCall(request(settings, "/api/tags").get().build()).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
+            val text = resp.body.string()
             if (!resp.isSuccessful) throw IdentificationException(describeError(resp.code, text))
             val models = JSONObject(text).optJSONArray("models") ?: JSONArray()
             (0 until models.length()).map { models.getJSONObject(it).optString("name") }.filter { it.isNotBlank() }

@@ -109,7 +109,10 @@ class PhotoStore(private val context: Context) {
     companion object {
         fun loadBitmap(path: String, maxSide: Int): Bitmap {
             val bmp = BitmapFactory.decodeFile(path) ?: error("Could not read $path")
-            return scaleDown(bmp, maxSide)
+            val scaled = scaleDown(bmp, maxSide)
+            // The on-phone models only take ARGB_8888; a deep-colour image decodes to another format.
+            return if (scaled.config == Bitmap.Config.ARGB_8888) scaled
+            else scaled.copy(Bitmap.Config.ARGB_8888, false) ?: error("Could not read $path")
         }
 
         fun jpegBytes(path: String, maxSide: Int, quality: Int = 85): ByteArray {

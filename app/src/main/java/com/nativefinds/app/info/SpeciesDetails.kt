@@ -200,7 +200,7 @@ class SpeciesDetailsRepository(private val db: AppDatabase) {
             .build()
         Http.client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
-            return JSONObject(resp.body?.string().orEmpty())
+            return JSONObject(resp.body.string())
         }
     }
 

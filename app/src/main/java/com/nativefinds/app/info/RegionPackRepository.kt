@@ -2,9 +2,15 @@ package com.nativefinds.app.info
 
 import androidx.room.withTransaction
 import com.nativefinds.app.data.AppDatabase
+import com.nativefinds.app.data.RegionDao
 import com.nativefinds.app.data.RegionPack
+import com.nativefinds.app.data.RegionSpecies
 import com.nativefinds.app.id.Candidate
 import com.nativefinds.app.id.RegionMatch
+
+/** A species in the pack, under its current name or, in a pack downloaded before it was renamed, an older one. */
+suspend fun RegionDao.findByAnyName(placeId: Int, name: String): RegionSpecies? =
+    findSpeciesOrSub(placeId, name) ?: SpeciesNames.former(name).firstNotNullOfOrNull { findSpeciesOrSub(placeId, it) }
 
 class RegionPackRepository(private val db: AppDatabase, private val inat: INatClient) {
     val packs = db.regions().observePacks()
@@ -29,6 +35,17 @@ class RegionPackRepository(private val db: AppDatabase, private val inat: INatCl
 
     suspend fun hasPack(placeId: Int) = db.regions().getPack(placeId) != null
 
+    suspend fun find(placeId: Int, name: String): RegionSpecies? = db.regions().findByAnyName(placeId, name)
+
+    suspend fun findTaxon(placeId: Int, taxonId: Long): RegionSpecies? = db.regions().findTaxon(placeId, taxonId)
+
+    /** The name used now for [name]. For a species that was split, the one recorded in the region. */
+    suspend fun currentName(name: String, placeId: Int): String {
+        val options = SpeciesNames.options(name)
+        if (options.size < 2) return options.firstOrNull() ?: name
+        return options.firstOrNull { db.regions().findSpeciesOrSub(placeId, it) != null } ?: options.first()
+    }
+
     /**
      * Marks each candidate as recorded / not recorded in the region and fills in local common names,
      * then puts recorded species first (keeping score order within each group).
@@ -36,7 +53,7 @@ class RegionPackRepository(private val db: AppDatabase, private val inat: INatCl
     suspend fun annotate(candidates: List<Candidate>, placeId: Int): List<Candidate> {
         if (!hasPack(placeId)) return candidates
         val annotated = candidates.map { c ->
-            val hit = db.regions().findSpeciesOrSub(placeId, c.scientificName)
+            val hit = find(placeId, c.scientificName)
             when {
                 hit != null -> c.copy(
                     regionMatch = RegionMatch.RECORDED,
