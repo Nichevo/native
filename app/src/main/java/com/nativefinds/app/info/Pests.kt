@@ -29,7 +29,7 @@ class PestList(private val context: Context) {
                         val kind = if (parts[1].trim() == "mpi") PestKind.MPI else PestKind.PEST
                         Pest(parts[0].trim(), kind, parts.getOrNull(2)?.trim().orEmpty())
                     }
-                    .associateBy { keyOf(it.scientificName) }
+                    .associateBy { SpeciesNames.key(it.scientificName) }
             }.getOrDefault(emptyMap())
         }
     }
@@ -38,13 +38,7 @@ class PestList(private val context: Context) {
         if (scientificName.isNullOrBlank()) return null
         val list = load(placeId)
         if (list.isEmpty()) return null
-        val key = keyOf(scientificName)
+        val key = SpeciesNames.key(scientificName)
         return list[key] ?: list[key.substringBefore(' ') + " *"]
-    }
-
-    private fun keyOf(name: String): String {
-        val words = name.trim().lowercase().replace("×", "x").split(Regex("\\s+"))
-        // "Crocosmia x crocosmiiflora" keeps the hybrid marker so it stays a 3-word key
-        return if (words.getOrNull(1) == "x") words.take(3).joinToString(" ") else words.take(2).joinToString(" ")
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.SpeciesInfo
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.ui.common.FindThumb
 import com.nativefinds.app.ui.common.PestBanner
 import com.nativefinds.app.ui.common.SpeciesInfoCard
@@ -69,9 +70,9 @@ fun SpeciesScreen(
         details = container.speciesDetails.details(scientificName, info?.taxonId, s.regionPlaceId, s.offlineMode)
         loadingDetails = false
     }
-    val key = speciesKey(scientificName)
+    val key = SpeciesNames.key(scientificName)
     val mine = finds.filter { f ->
-        (info?.taxonId != null && f.taxonId == info?.taxonId) || f.scientificName?.let(::speciesKey) == key
+        (info?.taxonId != null && f.taxonId == info?.taxonId) || f.scientificName?.let(SpeciesNames::key) == key
     }
 
     Scaffold(

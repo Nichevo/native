@@ -3,9 +3,6 @@ package com.nativefinds.app.ui.map
 import android.graphics.Color as AColor
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.view.ViewGroup
-import android.view.ViewOutlineProvider
-import android.widget.FrameLayout
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +26,6 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,12 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.Find
 import com.nativefinds.app.info.Sighting
@@ -63,9 +55,7 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 
@@ -124,61 +114,13 @@ fun MapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
     val located = finds.filter { it.latitude != null && it.longitude != null }
         .filter { !onlyThisYear || yearOf(it.createdAt) == thisYear }
     val spots = remember(located) { hotspots(located) }
-    val ctx = LocalContext.current
     val open by rememberUpdatedState(onOpen)
     var style by rememberSaveable { mutableStateOf(MapStyle.STANDARD) }
     var me by remember { mutableStateOf<GeoPoint?>(null) }
     var locating by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val map = remember {
-        MapView(ctx).apply {
-            setTileSource(style.source)
-            setMultiTouchControls(true)
-            // Map tiles stop at zoom 19; osmdroid would otherwise zoom to 29 and show an empty grid.
-            minZoomLevel = 3.0
-            maxZoomLevel = 19.0
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
-            controller.setZoom(5.5)
-            controller.setCenter(GeoPoint(-41.0, 174.0)) // New Zealand until there are finds
-            overlays.add(CopyrightOverlay(ctx))
-        }
-    }
-    // The map sits inside a frame that clips to its own bounds, so tiles can never be drawn over
-    // the top bar, the chips or the bottom tabs (Compose doesn't clip Android views for us).
-    val holder = remember {
-        FrameLayout(ctx).apply {
-            clipChildren = true
-            clipToPadding = true
-            outlineProvider = ViewOutlineProvider.BOUNDS
-            clipToOutline = true
-            addView(map, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        }
-    }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(map, lifecycle) {
-        val observer = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_RESUME -> map.onResume()
-                Lifecycle.Event.ON_PAUSE -> map.onPause()
-                else -> {}
-            }
-        }
-        lifecycle.addObserver(observer)
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) map.onResume()
-        onDispose {
-            lifecycle.removeObserver(observer)
-            map.onPause()
-            map.onDetach()
-        }
-    }
-    LaunchedEffect(style) {
-        map.setTileSource(style.source)
-        map.maxZoomLevel = style.source.maximumZoomLevel.toDouble().coerceAtMost(19.0)
-        map.invalidate()
-    }
-
-    // Offline mode promises no internet calls, and that includes map tiles.
-    LaunchedEffect(settings?.offlineMode) { map.setUseDataConnection(settings?.offlineMode == false) }
+    val frame = rememberMapFrame(style, settings?.offlineMode)
+    val map = frame.map
 
     LaunchedEffect(showSightings) {
         loadingSightings = false
@@ -230,7 +172,7 @@ fun MapScreen(container: AppContainer, onOpen: (Long) -> Unit) {
             }
             Box(Modifier.fillMaxSize().clipToBounds()) {
                 AndroidView(
-                    factory = { holder },
+                    factory = { frame.view },
                     modifier = Modifier.fillMaxSize(),
                     update = { _ ->
                         showHotspotLayer(map, if (showHotspots) spots else emptyList())

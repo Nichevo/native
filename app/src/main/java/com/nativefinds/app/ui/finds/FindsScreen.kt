@@ -72,6 +72,7 @@ import com.nativefinds.app.audio.isAudioPath
 import com.nativefinds.app.data.Find
 import com.nativefinds.app.data.Place
 import com.nativefinds.app.id.Category
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.ui.common.FindThumb
 import com.nativefinds.app.ui.common.establishmentLabel
 import com.nativefinds.app.ui.common.formatDate
@@ -104,7 +105,7 @@ private sealed interface Row2 {
     data class Item(val find: Find) : Row2
 }
 
-private fun speciesKey(name: String?) = name?.trim()?.split(Regex("\\s+"))?.take(2)?.joinToString(" ")?.lowercase() ?: ""
+private fun speciesKey(name: String?) = name?.let(SpeciesNames::key) ?: ""
 
 private fun needsReview(f: Find) = f.scientificName == null || (f.idSource != "Entered by hand" && (f.confidence ?: 0f) < 0.5f)
 
@@ -195,10 +196,10 @@ fun FindsScreen(
 
     // Everything except the type chips, so the chips can show counts for the current filters.
     val baseFiltered = run {
-        val q = query.trim().lowercase()
+        val q = SpeciesNames.fold(query)
         val place = places.firstOrNull { it.id == placeFilter }
         list.orEmpty().filter { f ->
-            (q.isEmpty() || listOfNotNull(f.commonName, f.scientificName, f.notes).any { it.lowercase().contains(q) }) &&
+            (SpeciesNames.matches(q, f.scientificName, f.commonName) || SpeciesNames.fold(f.notes).contains(q)) &&
                 when (origin) {
                     Origin.ANY -> true
                     Origin.NATIVE -> f.establishment == "native" || f.establishment == "endemic"

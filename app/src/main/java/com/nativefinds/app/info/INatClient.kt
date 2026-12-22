@@ -30,7 +30,11 @@ class INatClient {
         val all = (0 until results.length()).map { results.getJSONObject(it) }
         val match = all.firstOrNull { it.optString("name").equals(scientificName, ignoreCase = true) }
             ?: all.firstOrNull { it.optString("matched_term").equals(scientificName, ignoreCase = true) }
-            ?: all.firstOrNull { it.optString("rank") in setOf("species", "subspecies", "variety") }
+            ?: all.firstOrNull {
+                // A close match only: another species' details would be worse than none.
+                it.optString("rank") in setOf("species", "subspecies", "variety", "hybrid") &&
+                    SpeciesNames.sameEpithet(it.optString("name"), scientificName)
+            }
             ?: return@withContext null
         val id = match.optLong("id")
 
@@ -57,8 +61,35 @@ class INatClient {
             iconicTaxon = detail.text("iconic_taxon_name"),
             fetchedAt = System.currentTimeMillis(),
             family = familyOf(detail),
-            maoriName = nameInLocale(detail, "mi"),
+            maoriName = nameInLocale(detail, "mi") ?: SpeciesNames.maori(detail.optString("name")).firstOrNull(),
         )
+    }
+
+    /** Species whose name in any language starts with [text], most-recorded first. */
+    suspend fun search(text: String, placeId: Int): List<SpeciesHit> = withContext(Dispatchers.IO) {
+        val results = get(
+            base.newBuilder().addPathSegments("taxa/autocomplete")
+                .addQueryParameter("q", text)
+                .addQueryParameter("is_active", "true")
+                .addQueryParameter("per_page", "30")
+                .addQueryParameter("locale", "en")
+                .addQueryParameter("preferred_place_id", placeId.toString())
+                .build(),
+        ).optJSONArray("results") ?: return@withContext emptyList()
+        val groups = ICONIC_TAXA.split(",").toSet()
+        (0 until results.length()).mapNotNull { i ->
+            val t = results.getJSONObject(i)
+            if (t.optString("rank") !in setOf("species", "subspecies", "hybrid", "genus")) return@mapNotNull null
+            if (t.text("iconic_taxon_name") !in groups) return@mapNotNull null
+            val name = t.text("name") ?: return@mapNotNull null
+            SpeciesHit(
+                scientificName = name,
+                commonName = t.text("preferred_common_name"),
+                maoriName = SpeciesNames.maori(name).firstOrNull(),
+                photoUrl = t.optJSONObject("default_photo")?.text("square_url"),
+                establishment = establishmentFor(t, placeId),
+            )
+        }
     }
 
     private fun familyOf(taxon: JSONObject): String? {

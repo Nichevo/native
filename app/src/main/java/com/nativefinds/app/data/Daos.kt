@@ -54,6 +54,16 @@ interface FindDao {
     @Query("UPDATE finds SET latitude = :lat, longitude = :lng, accuracyMeters = :accuracy WHERE id IN (:ids) AND latitude IS NULL")
     suspend fun fillLocation(ids: List<Long>, lat: Double, lng: Double, accuracy: Float?)
 
+    /** Puts a find where you placed it on the map. */
+    @Query("UPDATE finds SET latitude = :lat, longitude = :lng, accuracyMeters = NULL WHERE id = :id")
+    suspend fun setLocation(id: Long, lat: Double, lng: Double)
+
+    @Query("SELECT DISTINCT scientificName FROM finds WHERE scientificName IS NOT NULL")
+    suspend fun speciesNames(): List<String>
+
+    @Query("UPDATE finds SET scientificName = :to WHERE scientificName = :from")
+    suspend fun renameSpecies(from: String, to: String)
+
     @Delete
     suspend fun delete(find: Find)
 }
@@ -109,6 +119,9 @@ interface RegionDao {
     @Query("SELECT * FROM region_species WHERE placeId = :placeId AND (scientificName = :name COLLATE NOCASE OR scientificName LIKE :name || ' %') ORDER BY observations DESC LIMIT 1")
     suspend fun findSpeciesOrSub(placeId: Int, name: String): RegionSpecies?
 
+    @Query("SELECT * FROM region_species WHERE placeId = :placeId AND taxonId = :taxonId")
+    suspend fun findTaxon(placeId: Int, taxonId: Long): RegionSpecies?
+
     /** Matches by genus, for model labels that only name a genus. */
     @Query("SELECT COUNT(*) FROM region_species WHERE placeId = :placeId AND scientificName LIKE :genus || ' %'")
     suspend fun countGenus(placeId: Int, genus: String): Int
@@ -155,6 +168,12 @@ interface BirdCountDao {
         val id = insert(count)
         insertEntries(entries.map { it.copy(countId = id) })
     }
+
+    @Query("SELECT DISTINCT scientificName FROM bird_count_entries")
+    suspend fun speciesNames(): List<String>
+
+    @Query("UPDATE bird_count_entries SET scientificName = :to WHERE scientificName = :from")
+    suspend fun renameSpecies(from: String, to: String)
 
     @Delete
     suspend fun delete(count: BirdCount)

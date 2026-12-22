@@ -53,6 +53,7 @@ import coil.compose.AsyncImage
 import com.nativefinds.app.AppContainer
 import com.nativefinds.app.data.Find
 import com.nativefinds.app.data.RegionSpecies
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.ui.common.PestRed
 import com.nativefinds.app.ui.common.establishmentLabel
 import kotlinx.coroutines.flow.flowOf
@@ -63,15 +64,11 @@ private enum class Status(val label: String) { ALL("Any status"), ENDEMIC("Endem
 private enum class Seen(val label: String) { ALL("All"), FOUND("Found"), NOT_YET("Not yet") }
 private enum class Sort(val label: String) { COMMON("Most seen"), NAME("A–Z") }
 
-/** "Genus species subspecies" -> "genus species", for matching finds against the list. */
-internal fun speciesKey(name: String): String =
-    name.trim().split(Regex("\\s+")).take(2).joinToString(" ").lowercase()
-
 internal fun foundKeys(finds: List<Find>): Pair<Set<Long>, Set<String>> =
-    finds.mapNotNull { it.taxonId }.toSet() to finds.mapNotNull { it.scientificName?.let(::speciesKey) }.toSet()
+    finds.mapNotNull { it.taxonId }.toSet() to finds.mapNotNull { it.scientificName?.let(SpeciesNames::key) }.toSet()
 
 internal fun RegionSpecies.isFound(keys: Pair<Set<Long>, Set<String>>): Boolean =
-    taxonId in keys.first || speciesKey(scientificName) in keys.second
+    taxonId in keys.first || SpeciesNames.key(scientificName) in keys.second
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,7 +101,7 @@ fun LibraryScreen(container: AppContainer, onOpenSpecies: (String) -> Unit, onNe
     }
     val isPest: (RegionSpecies) -> Boolean = { s -> container.pests.lookup(s.scientificName, s.placeId) != null }
     val shown = remember(inGroup, status, seen, sort, query, keys) {
-        val q = query.trim().lowercase()
+        val q = SpeciesNames.fold(query)
         inGroup.asSequence()
             .filter {
                 when (status) {
@@ -122,7 +119,7 @@ fun LibraryScreen(container: AppContainer, onOpenSpecies: (String) -> Unit, onNe
                     Seen.NOT_YET -> !it.isFound(keys)
                 }
             }
-            .filter { q.isEmpty() || it.scientificName.lowercase().contains(q) || it.commonName?.lowercase()?.contains(q) == true }
+            .filter { SpeciesNames.matches(q, it.scientificName, it.commonName) }
             .let { seq ->
                 when (sort) {
                     Sort.COMMON -> seq.sortedByDescending { it.observations }
@@ -166,7 +163,7 @@ fun LibraryScreen(container: AppContainer, onOpenSpecies: (String) -> Unit, onNe
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            label = { Text("Search names") },
+                            label = { Text("Search common, Māori or scientific names") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )

@@ -26,8 +26,9 @@ import com.nativefinds.app.data.IdRun
 import com.nativefinds.app.id.Candidate
 import com.nativefinds.app.id.IdHistory
 import com.nativefinds.app.id.RegionMatch
+import com.nativefinds.app.info.SpeciesNames
 
-private fun key(name: String) = name.trim().lowercase().split(Regex("\\s+")).take(2).joinToString(" ")
+private fun key(name: String) = SpeciesNames.key(name)
 
 /**
  * The story of how a find was identified: each run's matches and %, how the % moved since the run

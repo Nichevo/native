@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,12 +57,12 @@ import com.nativefinds.app.ui.common.PestBanner
 import com.nativefinds.app.ui.common.SoundPlayer
 import com.nativefinds.app.ui.common.SpeciesInfoCard
 import com.nativefinds.app.ui.common.formatDate
+import com.nativefinds.app.ui.map.LocationPicker
 import com.nativefinds.app.util.catching
 import com.nativefinds.app.util.open
 import java.io.File
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FindDetailScreen(
     container: AppContainer,
@@ -68,6 +70,31 @@ fun FindDetailScreen(
     onBack: () -> Unit,
     onEdit: (Long) -> Unit,
     onOpenSpecies: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var placing by rememberSaveable { mutableStateOf(false) }
+    var placeFrom by rememberSaveable { mutableStateOf<Pair<Double, Double>?>(null) }
+    Box {
+        FindDetail(container, findId, onBack, onEdit, onOpenSpecies, onPlace = { placeFrom = it; placing = true })
+        if (placing) {
+            LocationPicker(container, start = placeFrom, onCancel = { placing = false }) { lat, lng ->
+                scope.launch { container.db.finds().setLocation(findId, lat, lng) }
+                placing = false
+            }
+        }
+    }
+}
+
+/** [onPlace] opens the map to set the find's location, given where it is now. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FindDetail(
+    container: AppContainer,
+    findId: Long,
+    onBack: () -> Unit,
+    onEdit: (Long) -> Unit,
+    onOpenSpecies: (String) -> Unit,
+    onPlace: (Pair<Double, Double>?) -> Unit,
 ) {
     val find by remember(findId) { container.db.finds().observe(findId) }.collectAsState(initial = null)
     val photos by remember(findId) { container.db.finds().observePhotos(findId) }.collectAsState(initial = emptyList())
@@ -161,6 +188,7 @@ fun FindDetailScreen(
                         ctx.open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${f.latitude},${f.longitude}($label)")))
                     }) { Text("Open in maps") }
                 }
+                TextButton(onClick = { onPlace(f.latitude to f.longitude) }) { Text("Move on map") }
                 val places by container.db.places().observeAll().collectAsState(initial = emptyList())
                 val inPlaces = places.filter { it.contains(f.latitude, f.longitude) }
                 var savingPlace by remember { mutableStateOf(false) }
@@ -191,7 +219,10 @@ fun FindDetailScreen(
                     }
                 }
             } else {
-                Text("No location saved", color = MaterialTheme.colorScheme.outline)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("No location saved", color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onPlace(null) }) { Text("Set on map") }
+                }
             }
 
             Text("How this was identified", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)

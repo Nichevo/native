@@ -13,7 +13,9 @@ they're native, and keeping a record of each find with its photo, GPS location a
   - Birds: an on-phone bird model (~960 species), works offline.
   - **Ask my PC**: an optional second opinion from a vision model running in Ollama on your own
     computer. See [docs/pc-setup.md](docs/pc-setup.md).
-  - Or type the name yourself.
+  - Or pick the species yourself by its common, Māori or scientific name, with or without a connection.
+  - Older scientific names that the models still use are changed to the ones iNaturalist uses now.
+- **Set or move a find's location** on the map, for photos without one or when GPS was off.
 - **Species info** from iNaturalist and Wikipedia: photo, description, conservation status, and
   whether it's **endemic, native or introduced** in your region.
 - **Region packs**: download the list of birds and plants recorded in a country (New Zealand by
@@ -65,6 +67,9 @@ Requires JDK 17 and the Android SDK.
 ./scripts/fetch-models.sh     # optional: on-device bird and plant models
 ./gradlew testReleaseUnitTest assembleRelease
 ```
+
+`fetch-models.sh` checks each model against a known SHA-256 and stops if one has changed. The name lists in
+`app/src/main/assets/names` can be checked against iNaturalist's latest open data with `scripts/check-names.py`.
 
 ## Credits
 

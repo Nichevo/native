@@ -23,6 +23,7 @@ import com.nativefinds.app.AppContainer
 import com.nativefinds.app.NativeFindsApp
 import com.nativefinds.app.R
 import com.nativefinds.app.data.RegionSpecies
+import com.nativefinds.app.info.SpeciesNames
 import com.nativefinds.app.util.catching
 import java.util.concurrent.TimeUnit
 
@@ -88,7 +89,7 @@ class SightingAlerts(private val c: AppContainer) {
         }.map { speciesKey(it.scientificName) }.toSet()
 
     companion object {
-        fun speciesKey(name: String): String = name.trim().lowercase().split(Regex("\\s+")).take(2).joinToString(" ")
+        fun speciesKey(name: String): String = SpeciesNames.key(name)
 
         fun distanceKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
             val out = FloatArray(1)
