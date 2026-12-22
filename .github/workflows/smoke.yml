@@ -6,11 +6,11 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          persist-credentials: true
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -20,6 +20,12 @@ jobs:
           sed -i 's/"armeabi-v7a")/"x86_64")/' app/build.gradle.kts
           ./gradlew --no-daemon assembleRelease > build.log 2>&1 || { grep -E "^e:|went wrong|^ +>|requires" -A3 build.log | head -60; exit 1; }
           cp app/build/outputs/apk/release/*.apk app.apk
+          git checkout -q -- .; git fetch -q --depth 1 origin main; git worktree add -q ../main FETCH_HEAD
+          cp app/src/main/assets/models/* ../main/app/src/main/assets/models/
+          (cd ../main && sed -i 's/"armeabi-v7a")/"x86_64")/' app/build.gradle.kts && chmod +x gradlew && ./gradlew --no-daemon assembleRelease > build.log 2>&1; tail -5 build.log; cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/main.apk")
+          curl -sfL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/920933546" -o released.apk; ls -la *.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
@@ -35,4 +41,5 @@ jobs:
           U=$(curl -sf 'https://api.inaturalist.org/v1/taxa?q=Turdus+merula&rank=species&per_page=1' | jq -r '.results[0].default_photo.medium_url')
           echo "PHOTO $U"; curl -sfL "$U" -o bird.jpg
           convert bird.jpg -resize 1200x1200 -depth 16 -define png:bit-depth=16 -define png:color-type=2 bird.png; identify bird.png
+          for a in released main; do echo "BASE $a"; python3 smoke/base.py $a.apk "$(grep -rhoP 'EXTRA_ROUTE = "\K[^"]+' app/src/main/java)" || true; done
           python3 smoke/drive.py "$(grep -rhoP 'EXTRA_ROUTE = "\K[^"]+' app/src/main/java)"
